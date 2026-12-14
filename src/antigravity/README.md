@@ -45,28 +45,15 @@ Antigravity Host (Desktop / CLI / IDE)
 
 ## Plugin Bundle Anatomy
 
-```text
-src/antigravity/
-├── plugin.json                    # Plugin manifest (name: "context")
-├── mcp_config.json                # Launches ./bin/start-mcp.sh (CONTEXT_HOST=antigravity)
-├── hooks.json                     # Lifecycle event bindings
-├── statusline.ts                  # Antigravity CLI statusLine formatter (fail-open, zero SQLite reads)
-├── bin/
-│   ├── run-node.sh                # Finds Node.js 26+ (even under minimal macOS GUI PATH)
-│   ├── start-mcp.sh               # Physical-path (cd -P / pwd -P) launcher for mcp/server.ts
-│   └── statusline.sh              # Physical-path launcher for statusline.ts (works via plugin symlinks)
-├── hooks/
-│   ├── session-start.ts           # Binds conversationId + transcriptPath + cwd
-│   ├── pre-tool-use.ts            # Injects _session_id into Context MCP calls (parallel-chat isolation)
-│   ├── pre-invocation.ts          # Checks watched SQLite revisions; injects drift systemMessage once & flags drift
-│   └── post-tool-use.ts           # Marks attached session acknowledged=false after file/command edits
-├── sidecars/
-│   └── context-status/
-│       ├── sidecar.json           # Desktop 2.0 Auxiliary Pane web UI sidecar manifest
-│       └── server.ts              # Localhost-only HTTP server serving live attached-project status
-├── rules/AGENTS.md                # Concise Context memory contract for Antigravity
-└── skills/                        # Workflow skills, including portable context-usage-analyze
-```
+| Start here                                     | Responsibility                                                                                                           |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `plugin.json`, `mcp_config.json`, `hooks.json` | Declarative plugin identity (`context`), MCP startup and lifecycle bindings                                              |
+| `hooks/`                                       | Session binding, `_session_id` injection, watched-revision drift and reconciliation bookkeeping; see the lifecycle below |
+| `bin/`                                         | Node.js 26+ discovery and physical-path MCP/statusline launchers; see packaging notes                                    |
+| `statusline.ts`, `sidecars/context-status/`    | Cached session-status displays for CLI and Desktop                                                                       |
+| `rules/AGENTS.md`, `skills/`                   | Always-on memory contract and on-demand workflows                                                                        |
+
+Tool dispatch and session persistence live outside the bundle in [`src/mcp/`](../mcp/README.md); database and document contracts live in [`src/core/`](../core/README.md).
 
 ## Read-only usage analysis
 
@@ -76,9 +63,9 @@ The intact plugin checkout supplies the helper at `../../../usage/cli.ts` relati
 
 ## Brief/index ownership
 
-MCP orientation context_model3 supplies one exact Markdown Brief body, one current-topic document index and direct-source Brief grounding in one hop. Detailed rules/reasons/scoped approval provenance live in owning topics, not a live decision register. Archive source is immutable/on demand and may exceed100000 characters only for exact migration preservation; editable Brief/topic bounds remain100000. Checkpoint owns metadata/questions/external_links, not findings or record writes. Existing topic/Brief updates require a strict pin in every mode; omitted metadata stays unchanged. Shared Markdown and structured values remain complete, subject to host offloading limits.
+MCP supplies the [shared Brief/index orientation](../core/README.md#what-a-project-read-or-attachment-loads): one exact Markdown Brief body, a document index and one-hop direct-source Brief grounding. Detailed rules, reasons and scoped approval provenance live in owning topics, not a live decision register. [Core document contracts](../core/README.md#how-to-author-and-read-back-documents) own strict update pins, unchanged omitted metadata, immutable archive source and the 100000-character authoring cap. Shared Markdown and structured values remain complete, subject to host offloading limits.
 
-No new status UI/settings are introduced. Existing cached brief cost remains a character heuristic, not billing or attention. This checkout does not activate itself: writer coordination, explicit all-project migration, reconnect and fresh orientation require separate authority. Format conversion is not semantic curation, identical initial exposure or automatic approval.
+The CLI statusline and Desktop sidecar read cached session metadata. Brief size is a character-based estimate, not billing or evidence of model attention. Installing this checkout does not migrate a store or activate a host: writer coordination, explicit migration, reconnect and fresh orientation need separate authority. Follow the [compatibility and activation guide](../core/README.md#compatibility-and-activation); format conversion does not curate meaning, preserve identical initial exposure or grant approval.
 
 ## Hook Lifecycle & Request Flow
 

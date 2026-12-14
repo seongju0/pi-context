@@ -12,7 +12,7 @@ Use Node.js 26+ and the checkout's installed dependencies (`npm ci` from the rep
 npm run check     # lint, formatting, typecheck, then available suites
 npm test          # core + MCP + usage + Pi when the Pi SDK is available
 npm run test:core # real SQLite library/storage scenarios
-npm run test:mcp  # stdio MCP conversations and hook/launcher subprocesses
+npm run test:mcp  # stdio MCP, hook/launcher subprocesses and status UI boundaries
 npm run test:pi   # Pi SDK discovery, tools, lifecycle, scoped-reader and skill-loading scenarios
 npm run test:usage # real read-only CLI over synthetic Pi/AGY native files
 ```
@@ -29,7 +29,7 @@ Tests create disposable stores, session files, and transcripts under temporary d
 
 ### API4 and repeated-compaction acceptance boundary
 
-Exactly eight executable tools share action-specific validation: project/document reads reject mutation fields; grouped knowledge admits 12000-character content pages while list/history stay at 50. Existing Pi loader and MCP stdio journeys follow regenerated read targets and continuations, preserve retry-before-UI/consent behavior, and keep fixed-grant workers read-only. Removed names are recognized only by read-only historical analytics, including shared-name historical actions.
+Exactly eight executable tools share action-specific validation: project/document reads reject mutation fields; grouped knowledge admits 12000-character content pages while list/history stay at 50. See [core compatibility](../src/core/README.md#compatibility-and-activation) for the separate tool, store and orientation versions. Existing Pi loader and MCP stdio journeys follow regenerated read targets and continuations, preserve retry-before-UI/consent behavior, and keep fixed-grant workers read-only. Removed names are recognized only by read-only historical analytics, including shared-name historical actions.
 
 The real `createAgentSession` synthetic-provider journey changes a fictional rule in both Brief and topic, performs two successful native compactions with different summaries, reopens the saved journal/resource loader between cycles, and retrieves the current topic at its new pin. Document saves alone leave reconciliation pending; explicit truthful acknowledgement clears it and survives reopen. Native failed/aborted/split-turn/overflow/priority/deduplication checks remain. The synthetic provider proves transport, tools and persistence—not generative reasoning, semantic coherence, live adoption or lossless continuity. Paid semantic acceptance and real project curation are separate, unrun work.
 
@@ -39,16 +39,17 @@ Current-runtime scenarios target schema4/Project5 and context_model3, not legacy
 
 ## Choose the existing owner
 
-| Contract                                                                   | Extend             | What should stay real                                                           |
-| -------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------- |
-| Project mutations, artifacts, history, references, prerequisites, rollback | `core/domain.mjs`  | Library entry points and SQLite transactions/readback                           |
-| Knowledge maintenance, links, replay, unified discovery and paging         | `core/library.mjs` | Domain operations, receipt table, revisions, and downstream readers             |
-| Store selection, unsupported roots and existing-only reads                 | `core/storage.mjs` | Filesystem and current-schema SQLite stores                                     |
-| Advertised tools, session isolation, attachment, mutations and readback    | `mcp/server.mjs`   | SDK client → stdio server subprocess → library → disposable store/session files |
-| Hook input/output and plugin launch paths                                  | `mcp/hooks.mjs`    | Hook/launcher subprocesses and synthetic host payloads                          |
-| Extension discovery, scoped-reader composition and portable usage skill    | `pi/package.mjs`   | Real Pi extension/skill loaders, physical helper path and generated wrapper     |
-| Pi tools, approvals, journal projection and lifecycle                      | `pi/projects.mjs`  | Real SDK loader/argument validation, extension handlers, library, and SQLite    |
-| Offline usage discovery, native accounting, pins and selected field pages  | `usage.mjs`        | Real CLI subprocesses and disposable synthetic Pi/AGY files, no live sources    |
+| Contract                                                                   | Extend                   | What should stay real                                                           |
+| -------------------------------------------------------------------------- | ------------------------ | ------------------------------------------------------------------------------- |
+| Project mutations, artifacts, history, references, prerequisites, rollback | `core/domain.mjs`        | Library entry points and SQLite transactions/readback                           |
+| Knowledge maintenance, links, replay, unified discovery and paging         | `core/library.mjs`       | Domain operations, receipt table, revisions, and downstream readers             |
+| Store selection, unsupported roots and existing-only reads                 | `core/storage.mjs`       | Filesystem and current-schema SQLite stores                                     |
+| Advertised tools, session isolation, attachment, mutations and readback    | `mcp/server.mjs`         | SDK client → stdio server subprocess → library → disposable store/session files |
+| Hook input/output and plugin launch paths                                  | `mcp/hooks.mjs`          | Hook/launcher subprocesses and synthetic host payloads                          |
+| CLI statusline, Desktop sidecar status and session-pointer discovery       | `mcp/antigravity-ui.mjs` | Statusline/launcher subprocesses, loopback HTTP and disposable session files    |
+| Extension discovery, scoped-reader composition and portable usage skill    | `pi/package.mjs`         | Real Pi extension/skill loaders, physical helper path and generated wrapper     |
+| Pi tools, approvals, journal projection and lifecycle                      | `pi/projects.mjs`        | Real SDK loader/argument validation, extension handlers, library, and SQLite    |
+| Offline usage discovery, native accounting, pins and selected field pages  | `usage.mjs`              | Real CLI subprocesses and disposable synthetic Pi/AGY files, no live sources    |
 
 The usage suite needs no installed Pi SDK. Run it directly with `node tests/usage.mjs`, through `npm run test:usage`, or with `node tests/run.mjs --usage`. Its scenarios preserve source bytes/trees and cover shared scan/output budgets, privacy-safe diagnostics, branches/windows, explicit copied ancestry, direct/nested usage, compact AGY host truncation and whitelisted field reads. Skill-loader checks establish packaging/path discovery, not automatic model activation; no live source crawl or paid model trial is part of these tests.
 

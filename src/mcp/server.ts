@@ -28,7 +28,7 @@ import {
   type Located,
 } from "../core/projects/storage.ts";
 import { readArtifactLines, readArtifactPage, saveArtifact } from "../core/projects/artifacts.ts";
-import { searchKnowledge } from "../core/projects/project-search.ts";
+import { searchKnowledge as searchProjectMemory } from "../core/projects/project-search.ts";
 import { readRecordPage } from "../core/projects/records.ts";
 import { tighten, type TighteningInput } from "../core/projects/tightening.ts";
 import {
@@ -180,7 +180,7 @@ const toolDefinitions = Object.entries(toolSchemas).map(([name, schema]) => ({
         " " +
         projectActionFieldGuidance,
       context_document:
-        "Read Brief/topic/archive documents in character pages (max 12000) or pinned line/hash pages. Continue with expected_version; every line read needs it. Create research/design topics or update an existing Brief/topic. Creation requires title, kind, description, lifecycle, required and body; applies_to must be [] if supplied. EVERY existing update requires current revision and expected_version, including full-body/metadata-only updates. Omitted metadata is preserved; omit kind for Brief or to preserve imported kind. body and body_edits are exclusive; edits use original nonoverlapping line-anchor ranges. Authoring input/edited-result limit is 100000 characters; full-body newline normalization may store 100001. Reads preserve imported bytes without applying the authoring cap. Brief stays current/required; migration source archive is immutable and not authorable. Topics enroll only through explicit refs. Compact save receipt is flat saved/revision/artifact_id/version with optional status, not the body; structured output includes SQL catalog. Inspect catalog/body before uncertain-write retry; never rebase. Authored approval is provenance, not execution authority. Maintain topic visibility with current revision and reason. hide adds hidden topics; restore unhides; retire demotes to non-required reference. Unhiding does not promote lifecycle. Brief/archive cannot be hidden/retired. Refs belong to context_link. Findings/decision/reference edits are retired. No deletion, automatic size/age curation, orientation refresh or execution approval. Inspect state before uncertain-write retry. Save alone does not acknowledge reconciliation." +
+        "Read Brief/topic/archive documents in character pages (max 12000) or pinned line/hash pages. Continue with expected_version; every line read needs it. Create research/design topics or update an existing Brief/topic. Creation requires title, kind, description, lifecycle, required and body; applies_to must be [] if supplied. EVERY existing update requires current revision and expected_version, including full-body/metadata-only updates. Omitted metadata is preserved; omit kind for Brief or to preserve imported kind. body and body_edits are exclusive; edits use original nonoverlapping line-anchor ranges. Authoring input/edited-result limit is 100000 characters; full-body newline normalization may store 100001. Reads preserve imported bytes without applying the authoring cap. Brief stays current/required; migration source archive is immutable and not authorable. Topics enroll only through explicit refs. Compact save receipt is flat saved/revision/artifact_id/version with optional status, not the body; structured output includes SQL catalog. Inspect catalog/body before uncertain-write retry; never rebase. Authored approval is provenance, not execution authority. Maintain topic visibility with current revision and reason. hide adds hidden topics; restore unhides; retire demotes to non-required reference. Unhiding does not promote lifecycle. Brief/archive cannot be hidden/retired. Refs belong to context_link. Findings/decision/reference edits are retired. No deletion, automatic size/age curation, orientation refresh or execution approval. Save alone does not acknowledge reconciliation." +
         " " +
         documentActionFieldGuidance,
       context_search:
@@ -435,7 +435,6 @@ export function createContextMcpServer(options?: { root?: string; host?: Guidanc
               );
             }
             case "search": {
-              if (!params.query) throw new Error("query required");
               return jsonResult(
                 withDiscoveryLinks(
                   search(
@@ -448,7 +447,6 @@ export function createContextMcpServer(options?: { root?: string; host?: Guidanc
               );
             }
             case "read": {
-              if (!params.selector) throw new Error("selector required");
               const item = await locate(root, params.selector);
               observe(state, item);
               return jsonResult(
@@ -456,7 +454,6 @@ export function createContextMcpServer(options?: { root?: string; host?: Guidanc
               );
             }
             case "create": {
-              if (!params.title || !params.outcome) throw new Error("title and outcome required");
               const created = await create(
                 root,
                 (params.type ?? "project") as Todo["type"],
@@ -527,7 +524,7 @@ export function createContextMcpServer(options?: { root?: string; host?: Guidanc
         }
 
         case "context_search":
-          return jsonResult(await searchKnowledge(root, params as any));
+          return jsonResult(await searchProjectMemory(root, params as any));
 
         case "context_document": {
           validateDocumentInput(params);
@@ -547,43 +544,40 @@ export function createContextMcpServer(options?: { root?: string; host?: Guidanc
                 tightenReceipt(projectId, expected, updated, input as TighteningInput),
               );
             }
+            case "read": {
+              const item = await locate(root, params.id);
+              const page =
+                params.start_line !== undefined || params.end_line !== undefined
+                  ? await readArtifactLines(root, item, params.artifact_id, params as any)
+                  : await readArtifactPage(
+                      root,
+                      item,
+                      params.artifact_id,
+                      params.offset,
+                      params.limit,
+                      params.expected_version,
+                    );
+              return pageMcpResult(page, page.body);
+            }
+            case "save": {
+              validateArtifactUpsertParams(params);
+              const before = (await locate(root, params.id)).todo;
+              const updated = await saveArtifact(root, params.id, params.revision, {
+                id: params.artifact_id,
+                title: params.title,
+                kind: params.kind,
+                description: params.description,
+                lifecycle: params.lifecycle,
+                required: params.required,
+                applies_to: params.applies_to,
+                body: params.body,
+                body_edits: params.body_edits,
+                expected_version: params.expected_version,
+              });
+              observe(state, updated);
+              return jsonResult(updated, artifactUpsertReceipt(params, updated, before));
+            }
           }
-          if (params.action === "read") {
-            if (params.body_edits !== undefined)
-              throw new Error("body_edits is only valid on save");
-            if (!params.artifact_id) throw new Error("artifact_id required");
-            const item = await locate(root, params.id);
-            const page =
-              params.start_line !== undefined || params.end_line !== undefined
-                ? await readArtifactLines(root, item, params.artifact_id, params as any)
-                : await readArtifactPage(
-                    root,
-                    item,
-                    params.artifact_id,
-                    params.offset,
-                    params.limit,
-                    params.expected_version,
-                  );
-            return pageMcpResult(page, page.body);
-          }
-          if (params.action !== "save")
-            throw new Error(`Invalid context_document action: ${String(params.action)}`);
-          validateArtifactUpsertParams(params);
-          const before = (await locate(root, params.id)).todo;
-          const updated = await saveArtifact(root, params.id, params.revision, {
-            id: params.artifact_id,
-            title: params.title,
-            kind: params.kind,
-            description: params.description,
-            lifecycle: params.lifecycle,
-            required: params.required,
-            applies_to: params.applies_to,
-            body: params.body,
-            body_edits: params.body_edits,
-            expected_version: params.expected_version,
-          });
-          observe(state, updated);
-          return jsonResult(updated, artifactUpsertReceipt(params, updated, before));
         }
 
         default:

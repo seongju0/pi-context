@@ -43,7 +43,7 @@ import {
 } from "../core/projects/storage.ts";
 import { readArtifactLines, readArtifactPage, saveArtifact } from "../core/projects/artifacts.ts";
 import { pageResult } from "../core/shared/retrieval.ts";
-import { searchKnowledge } from "../core/projects/project-search.ts";
+import { searchKnowledge as searchProjectMemory } from "../core/projects/project-search.ts";
 import { readRecordPage } from "../core/projects/records.ts";
 import { tighten } from "../core/projects/tightening.ts";
 import {
@@ -1019,7 +1019,6 @@ export function registerContext(pi: ExtensionAPI) {
           );
         }
         case "search": {
-          if (!params.query) throw new Error("query required");
           return result(
             withDiscoveryLinks(
               search(
@@ -1032,7 +1031,6 @@ export function registerContext(pi: ExtensionAPI) {
           );
         }
         case "read": {
-          if (!params.selector) throw new Error("selector required");
           const item = await locate(root, params.selector);
           observe(item);
           return result(
@@ -1040,7 +1038,6 @@ export function registerContext(pi: ExtensionAPI) {
           );
         }
         case "create": {
-          if (!params.title || !params.outcome) throw new Error("title and outcome required");
           const created = await create(
             root,
             (params.type ?? "project") as Todo["type"],
@@ -1129,7 +1126,7 @@ export function registerContext(pi: ExtensionAPI) {
     outputSchema: Type.Unknown(),
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     async execute(_callId, params, signal) {
-      return result(await searchKnowledge(root, params, signal));
+      return result(await searchProjectMemory(root, params, signal));
     },
   });
   pi.registerTool({
@@ -1145,59 +1142,61 @@ export function registerContext(pi: ExtensionAPI) {
     annotations,
     async execute(_callId, params, signal, _onUpdate, ctx) {
       validateDocumentInput(params);
-      if (params.action === "set_context_state") {
-        const { id: projectId, revision: expected, reason, hide, restore, retire } = params;
-        const input = {
-          reason,
-          consult_on_demand_artifacts: hide,
-          restore_artifacts: restore,
-          retire_artifacts: retire,
-        };
-        const updated = await tighten(root, projectId, expected, input, signal);
-        observe(updated, ctx);
-        acknowledge(ctx, projectId);
-        return result(tightenReceipt(projectId, expected, updated, input));
+      switch (params.action) {
+        case "set_context_state": {
+          const { id: projectId, revision: expected, reason, hide, restore, retire } = params;
+          const input = {
+            reason,
+            consult_on_demand_artifacts: hide,
+            restore_artifacts: restore,
+            retire_artifacts: retire,
+          };
+          const updated = await tighten(root, projectId, expected, input, signal);
+          observe(updated, ctx);
+          acknowledge(ctx, projectId);
+          return result(tightenReceipt(projectId, expected, updated, input));
+        }
+        case "read": {
+          const item = await locate(root, params.id);
+          const page =
+            params.start_line !== undefined || params.end_line !== undefined
+              ? await readArtifactLines(root, item, params.artifact_id, params)
+              : await readArtifactPage(
+                  root,
+                  item,
+                  params.artifact_id,
+                  params.offset,
+                  params.limit,
+                  params.expected_version,
+                );
+          signal?.throwIfAborted();
+          return pageResult(page, page.body);
+        }
+        case "save": {
+          validateArtifactUpsertParams(params);
+          const before = (await locate(root, params.id)).todo;
+          const updated = await saveArtifact(
+            root,
+            params.id,
+            params.revision!,
+            {
+              id: params.artifact_id,
+              title: params.title!,
+              kind: params.kind!,
+              description: params.description!,
+              lifecycle: params.lifecycle as any,
+              required: params.required!,
+              applies_to: params.applies_to!,
+              body: params.body,
+              body_edits: params.body_edits,
+              expected_version: params.expected_version,
+            },
+            signal,
+          );
+          observe(updated, ctx);
+          return result(updated, artifactUpsertReceipt(params, updated, before));
+        }
       }
-      if (params.action === "read") {
-        if (params.body_edits !== undefined) throw new Error("body_edits is only valid on save");
-        if (!params.artifact_id) throw new Error("artifact_id required");
-        const item = await locate(root, params.id);
-        const page =
-          params.start_line !== undefined || params.end_line !== undefined
-            ? await readArtifactLines(root, item, params.artifact_id, params)
-            : await readArtifactPage(
-                root,
-                item,
-                params.artifact_id,
-                params.offset,
-                params.limit,
-                params.expected_version,
-              );
-        signal?.throwIfAborted();
-        return pageResult(page, page.body);
-      }
-      validateArtifactUpsertParams(params);
-      const before = (await locate(root, params.id)).todo;
-      const updated = await saveArtifact(
-        root,
-        params.id,
-        params.revision!,
-        {
-          id: params.artifact_id,
-          title: params.title!,
-          kind: params.kind!,
-          description: params.description!,
-          lifecycle: params.lifecycle as any,
-          required: params.required!,
-          applies_to: params.applies_to!,
-          body: params.body,
-          body_edits: params.body_edits,
-          expected_version: params.expected_version,
-        },
-        signal,
-      );
-      observe(updated, ctx);
-      return result(updated, artifactUpsertReceipt(params, updated, before));
     },
   });
   const choices = [

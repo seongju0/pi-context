@@ -3,13 +3,12 @@
  * Distinct from `projects/project-search.ts`, which searches project-owned records and artifacts.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { contextOperation, validateContextInput } from "../discovery/discovery.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { withRead, withWrite } from "../shared/database.ts";
 import { requireId, validate } from "../projects/state.ts";
 import { insertLink, readLink } from "../links/links.ts";
 import { acceptOperation, operationDigest, type Authority } from "../shared/operations.ts";
-import { cursorPage as knowledgePage, textPage } from "../shared/retrieval.ts";
+import { cursorPage as knowledgePage, textPage, validateListOptions } from "../shared/retrieval.ts";
 export { cursorPage as knowledgePage } from "../shared/retrieval.ts";
 
 export type Source = { id: string; citation: string; note?: string; verified_at?: string };
@@ -188,7 +187,7 @@ export function validateKnowledgeInput(input: unknown): asserts input is Knowled
   if (!allowed[input.action]) throw new Error("Invalid knowledge action");
   object(input, ["action", ...allowed[input.action]]);
   if (input.action === "list") {
-    validateContextInput({ ...input, kind: "knowledge" });
+    validateListOptions(input);
     return;
   }
   if (input.action === "read") {
@@ -329,6 +328,48 @@ function validateOrigin(db: DatabaseSync, origin: Input) {
       throw new Error("Origin must identify an actual committed version of the source artifact");
   }
 }
+/** Current entries in stable ID order, shared with unified discovery. */
+export function listKnowledgeEntries(root: string): KnowledgeEntry[] {
+  return withRead(root, (db) =>
+    db
+      .prepare("SELECT id FROM knowledge_entries ORDER BY id")
+      .all()
+      .map((row) => currentKnowledge(db, String(row.id))),
+  );
+}
+
+export function knowledgeSummary(entry: KnowledgeEntry) {
+  return {
+    kind: "knowledge" as const,
+    id: entry.id,
+    title: entry.payload.title,
+    summary: entry.payload.summary,
+    scope: entry.payload.scope,
+    revision: entry.revision,
+    lifecycle: entry.lifecycle,
+    replacement_id: entry.replacement_id,
+    read: { tool: "context_knowledge", action: "read", id: entry.id },
+  };
+}
+
+async function listKnowledge(root: string, input: Extract<KnowledgeInput, { action: "list" }>) {
+  const include_closed = input.include_closed ?? false;
+  const items = listKnowledgeEntries(root)
+    .filter((entry) => include_closed || entry.lifecycle === "current")
+    .map(knowledgeSummary);
+  return knowledgePage(
+    items,
+    input,
+    operationDigest("context-list", {
+      kind: "knowledge",
+      include_closed,
+      limit: input.limit ?? 20,
+    }),
+    (row) => `${row.kind}/${row.id}`,
+    50,
+  );
+}
+
 /** Revision/history/receipt and explicit origin link commit in one real transaction. */
 export function knowledgeOperation(
   root: string,
@@ -337,7 +378,7 @@ export function knowledgeOperation(
   signal?: AbortSignal,
 ) {
   validateKnowledgeInput(input);
-  if (input.action === "list") return contextOperation(root, { ...input, kind: "knowledge" });
+  if (input.action === "list") return listKnowledge(root, input);
   if (input.action === "read") return readKnowledge(root, input);
   if (input.action === "history")
     return withRead(root, (db) => {

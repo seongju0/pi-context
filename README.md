@@ -36,32 +36,24 @@ The library owns validation, revision checks, history, and transactional storage
 
 The Pi extension and the MCP server used by the Antigravity plugin expose the same 8 tools:
 
-| Tool | Actions / purpose |
-| --- | --- |
-| `context_project` | list, search, read (full by default), create, update metadata, read_question |
-| `context_session` | status, attach, refresh, detach, acknowledge reconciliation |
-| `context_document` | read, save Brief/topics, set_context_state with hide/restore/retire arrays |
-| `context_discovery` | Paged list/search across projects/knowledge/all; best hit per entity |
-| `context_search` | Individually paged project-memory hits, including multiple passages per owner |
-| `context_recap` | Read-only saved grounding for attached-project recap |
-| `context_knowledge` | list, read, create, update, review, supersede, history |
-| `context_link` | Associations and required-context references; existing actions unchanged |
+| Tool                | Actions / purpose                                                             |
+| ------------------- | ----------------------------------------------------------------------------- |
+| `context_project`   | list, search, read (full by default), create, update metadata, read_question  |
+| `context_session`   | status, attach, refresh, detach, acknowledge reconciliation                   |
+| `context_document`  | read, save Brief/topics, set_context_state with hide/restore/retire arrays    |
+| `context_discovery` | Paged list/search across projects/knowledge/all; best hit per entity          |
+| `context_search`    | Individually paged project-memory hits, including multiple passages per owner |
+| `context_recap`     | Read-only saved grounding for attached-project recap                          |
+| `context_knowledge` | list, read, create, update, review, supersede, history                        |
+| `context_link`      | Associations and required-context references; existing actions unchanged      |
 
 The tools advertise their parameter schemas and permission requirements to the agent. Pi also supplies the human-facing `/context` command; it is not another agent tool. Session tasks, session-history search, and subagent orchestration belong to separate extensions. External links are checkpoint metadata, not a provider-sync capability.
 
-With the matching full-tool native launcher, new children discover normal tools through shared globals and their target worktree's configuration/trust, including Context when configured. They start independently: no parent attachment, conversation or approvals are copied. Capability does not authorize writes; assignments that forbid mutation return unsaved findings to the parent, not saves, question writes or acknowledgements. This assignment boundary is shared by Pi and MCP project-tool guidance. Older saved children retain their [scoped-reader bounds](src/pi/README.md#subagent-context-access); new spawns reject the removed `contextArtifacts`, `web` and `mcpServers` options. Updating Context alone does not update or activate that launcher. See the [Pi guide](src/pi/README.md), [Antigravity plugin guide](src/antigravity/README.md), and [MCP guide](src/mcp/README.md) for host-specific setup and lifecycle behavior, and the [core guide](src/core/README.md#maintaining-current-understanding) for an example of keeping saved understanding current.
+Children use their own configured tools and independent Context state; no parent attachment, conversation or approvals are copied. Tool availability does not authorize writes: a no-mutation assignment returns unsaved findings rather than saving, adding questions or acknowledging Context. See the [Pi delegation boundary](src/pi/README.md#subagent-context-access) for current delegation and retained legacy-reader limits. Updating Context does not install or activate a launcher.
 
-## Executable API4 cutover
+## Existing installations
 
-Only these eight tools execute; old names/actions are not aliases. Existing hard-coded callers must update. Client reload/reconnect and fresh orientation are separately coordinated adoption steps, not effects of editing this checkout. Pi refreshes marked API3 boundaries through its normal restore/request path; MCP clients must reload their tool catalog and call `context_session refresh`. Data schema, IDs, opaque version tokens, history, fixed worker grants and native journal labels are unchanged.
-
-A document save preserves that document, not project-wide reconciliation. After explicit reconciliation, use `context_session acknowledge` with `no_change` only when no unsaved consequential understanding remains (including after saves); `needs_approval` preserves an unresolved question, never approval. After compaction load current Brief/index and reopen relevant topics at current pins before acting. Mechanical synthetic tests do not prove semantic adherence or lossless continuity.
-
-## Format and activation boundary
-
-This checkout targets SQLite schema4 / Project5 and orientation `context_model:3`. Source implementation and synthetic checks do not mean an installed client or live store has adopted it. Ordinary reads never migrate older stores. Existing schema2 stores must use the retained explicit schema2→3 external-links command, then the explicit schema3→4 project-memory command; intermediate schema3 is not a current-runtime fallback. See the [cutover guide](src/core/README.md#explicit-all-project-cutover).
-
-Migration is clean **format**, not semantic curation or identical initial exposure: former findings seed the Brief; exact pre-cutover owner JSON becomes an immutable, on-demand source archive. Its body may exceed 100000 characters solely as migration-preserved source, never as an increase to editable Brief/topic bounds. Read historical source when current documents do not explain a governing constraint; do not infer currentness or approval, and ask on contradictions.
+Only the eight tools above execute; old names/actions are not aliases. Updating this checkout does not migrate a store, reload clients or activate a host. Older stores need the explicit migration chain before current readers can use them; intermediate schema3 is not a runtime fallback. See the [core compatibility guide](src/core/README.md#compatibility-and-activation) for the separate tool, store and orientation versions, and the [cutover instructions](src/core/README.md#explicit-all-project-cutover) for coordinated migration. Format conversion preserves historical source; it does not curate meaning or grant approval.
 
 ## Installation
 
@@ -96,4 +88,13 @@ npm run check # lint, formatting, types, and available test suites
 
 Tests favor complete caller-to-outcome workflows with real SQLite and internal collaborators. See [testing patterns](tests/README.md) for the end-to-end approach, suite boundaries, and Pi SDK setup.
 
-For library interfaces, storage configuration, and module ownership, see the [core guide](src/core/README.md).
+## Where to read next
+
+| Reader question                                       | Guide / source owner                                                              |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------- |
+| How do I keep saved understanding current?            | [Core maintenance workflow](src/core/README.md#maintaining-current-understanding) |
+| Where are validation, storage and document contracts? | [Core guide and module ownership](src/core/README.md) — `src/core/`               |
+| How does Pi attach, restore and delegate?             | [Pi guide](src/pi/README.md) — `src/pi/`                                          |
+| How does a generic client call Context?               | [MCP guide](src/mcp/README.md) — `src/mcp/`                                       |
+| How do Antigravity hooks and status displays work?    | [Plugin guide](src/antigravity/README.md) — `src/antigravity/`                    |
+| How do I inspect scoped native usage evidence?        | [Usage CLI guide](src/usage/README.md) — `src/usage/`                             |

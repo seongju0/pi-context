@@ -33,6 +33,26 @@ export function excerpt(text: string, query: string, size = 240) {
   return `${start ? "…" : ""}${text.slice(start, start + size)}${start + size < text.length ? "…" : ""}`;
 }
 
+/** Shared options for discovery and knowledge lists; validate before opening the store. */
+export function validateListOptions(input: {
+  limit?: unknown;
+  cursor?: unknown;
+  include_closed?: unknown;
+}) {
+  if (
+    input.limit !== undefined &&
+    (!Number.isSafeInteger(input.limit) || Number(input.limit) < 1 || Number(input.limit) > 50)
+  )
+    throw new Error("limit must be 1–50");
+  if (
+    input.cursor !== undefined &&
+    (typeof input.cursor !== "string" || !input.cursor.trim() || input.cursor.length > 10000)
+  )
+    throw new Error("cursor must contain 1–10000 characters");
+  if (input.include_closed !== undefined && typeof input.include_closed !== "boolean")
+    throw new Error("include_closed must be boolean");
+}
+
 /** Stable live-result pagination: cursors bind semantic filters and require a surviving anchor. */
 export function cursorPage<T>(
   rows: T[],

@@ -196,7 +196,7 @@ Parent (Pi)                               Child Subagent (isolated Pi RPC)
 | `register.ts`     | Tool registrations (8 tools), `/context` command, Pi lifecycle hooks, `ctx.ui` confirmations & status footer |
 | `context.ts`      | Anchor-based message projection (`projectContext`, `hasMissingAnchor`, pre-boundary thinking stripping)      |
 | `compaction.ts`   | Compaction summary focus injection, preservation request/receipt cycle tracking, pending reconciliation      |
-| `recap.ts`        | Combines `core/session.orientationBundle` with Pi active-branch excerpts (`journal.ts`)                      |
+| `recap.ts`        | Combines `core/projects/session.ts`'s `orientationBundle` with Pi active-branch excerpts (`journal.ts`)      |
 | `journal.ts`      | Normalizes Pi `SessionEntry` items into bounded excerpts + `pi-history:v1/...` refs                          |
 | `render.ts`       | Pi TUI custom result cards for `context_project` and `context_project action=update`                         |
 | `status-style.ts` | Shared TUI status badges, label sanitization (`cleanLabel`), and card container                              |

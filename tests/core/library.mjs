@@ -967,6 +967,30 @@ try {
     limit: 20,
   });
   assert(!searchedActive.results.some((r) => r.id === origin.id));
+  // Both list entry points retain identical summaries, defaults and cross-route cursors.
+  for (const options of [{}, { include_closed: true, limit: 2 }]) {
+    const input = { action: "list", ...options };
+    const knowledgePage = await kb(root, input);
+    assert.deepEqual(knowledgePage, await context(root, { ...input, kind: "knowledge" }));
+    assert(knowledgePage.next_cursor);
+    const continuation = { ...input, cursor: knowledgePage.next_cursor };
+    assert.deepEqual(
+      await kb(root, continuation),
+      await context(root, { ...continuation, kind: "knowledge" }),
+    );
+  }
+  for (const options of [{ limit: 51 }, { cursor: " " }, { include_closed: "yes" }]) {
+    const input = { action: "list", ...options };
+    assert.throws(
+      () => validateKnowledgeInput(input),
+      (error) => {
+        assert.throws(() => validateContextInput({ ...input, kind: "knowledge" }), {
+          message: error.message,
+        });
+        return true;
+      },
+    );
+  }
   const discoveryPage = await context(root, {
     action: "list",
     kind: "all",

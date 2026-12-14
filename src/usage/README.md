@@ -1,6 +1,6 @@
 # Read-only Context usage analysis (`src/usage/`)
 
-Discover project-associated native sessions, measure a selected evidence cohort, then page only the original fields needed for interpretation. The [portable skill](../antigravity/skills/context-usage-analyze/SKILL.md) owns scope and interpretation; this standalone Node.js26+ helper owns deterministic filesystem reads, parsing, accounting and navigation. It does not connect to MCP, open the Context database, record new activity, migrate journals or provide always-advertised tools.
+Discover project-associated native sessions, measure a selected evidence cohort, then page only the original fields needed for interpretation. The [portable skill](../antigravity/skills/context-usage-analyze/SKILL.md) owns scope and interpretation; this standalone Node.js 26+ helper owns deterministic filesystem reads, parsing, accounting and navigation. It does not connect to MCP, open the Context database, record new activity, migrate journals or provide always-advertised tools.
 
 ## Choose scope before running
 
@@ -51,7 +51,7 @@ node "$CONTEXT_ROOT/src/usage/cli.ts" read \
   --call-index 0 --offset 0 --limit 2000
 ```
 
-Text is the default field. Arguments require exactly one selector: `--call-index N` or Pi-only `--nested-id ID`. Call indexes are zero-based into **filtered Pi `toolCall` blocks** or AGY `tool_calls[]`, never Pi's mixed content array. Follow the emitted evidence reference. Offset defaults0; character limit defaults2000/max12000. `next_offset: null` ends the available captured field, not necessarily the original host content; check host truncation separately.
+Text is the default field. Arguments require exactly one selector: `--call-index N` or Pi-only `--nested-id ID`. Call indexes are zero-based into **filtered Pi `toolCall` blocks** or AGY `tool_calls[]`, never Pi's mixed content array. Follow the emitted evidence reference. Offset defaults to 0; character limit defaults to 2000, with a maximum of 12000. `next_offset: null` ends the available captured field, not necessarily the original host content; check host truncation separately.
 
 Supported Pi text is user/assistant/toolResult text and compaction/branch-summary summaries. Supported AGY text is USER_INPUT/PLANNER_RESPONSE/GENERIC and recognized summary/compaction text. Summaries are labelled derived evidence. System/thinking/reasoning/image content, Pi `bashExecution`, all `custom_message` entries (even display:true) and unsupported kinds reject; there is no generic object dump. Missing fields/omitted nested arguments remain unavailable, never an alternate-field fallback.
 
@@ -80,11 +80,27 @@ All commands accept positive finite integer work/output limits:
 | `--max-records`           |    50000 |
 | `--max-output-bytes`      |    65536 |
 
-Parents, registry metadata and transcripts share the invocation's budgets. A registry JSON file is one bounded record, not JSONL. Scan-work limits differ from returned-row limits: discovery defaults20 candidates, analysis defaults50 events. Filters do not eliminate scan cost. Oversize/malformed/unsupported records and incomplete tails are skipped with structural reasons and partial coverage, never echoed as parser fragments. Limits never auto-expand.
+Parents, registry metadata and transcripts share the invocation's budgets. A registry JSON file is one bounded record, not JSONL. Scan-work limits differ from returned-row limits: discovery defaults to 20 candidates, analysis to 50 events. Filters do not eliminate scan cost. Oversize/malformed/unsupported records and incomplete tails are skipped with structural reasons and partial coverage, never echoed as parser fragments. Limits never auto-expand.
 
-JSON stdout has `schema_version: 1`, declared scope, pinned sources, coverage and relevant counts/usage/event or candidate pages. `status: complete` means complete relative to declared supported snapshots, not all-ever history. Known gaps make it `partial`; exit0 can include partial results. Invalid invocation, pin failure or no usable requested source is exit1 with sanitized diagnostics. Output paging omits rows explicitly, never truncates JSON. If the required envelope or one requested remaining row cannot fit, `output_budget_insufficient` fails instead of emitting malformed JSON or a nonadvancing page. Discovery has no persistent cursor: a larger/narrower rescan is explicit.
+JSON stdout has `schema_version: 1`, declared scope, pinned sources, coverage and relevant counts/usage/event or candidate pages. `status: complete` means complete relative to declared supported snapshots, not all-ever history. Known gaps make it `partial`; exit 0 can include partial results. Invalid invocation, pin failure or no usable requested source is exit 1 with sanitized diagnostics. Output paging omits rows explicitly, never truncates JSON. If the required envelope or one requested remaining row cannot fit, `output_budget_insufficient` fails instead of emitting malformed JSON or a nonadvancing page. Discovery has no persistent cursor: a larger/narrower rescan is explicit.
 
-Evidence references include the source pin, native entry/call identity, physical location and provenance. Pi also emits `pi-history:v1/<encoded-session>/<encoded-entry>`; AGY references the exact file/step, not an invented installed URI handler. References do not preserve deleted sources or authorize opening neighbors. Pi call IDs are opaque provider/recorder identifiers (including `|`, `/`, `+`, `=` and lengths beyond 200); they are checked separately from entry IDs, with a 1024-character non-control limit. Analytics recognizes the combined current API4 and explicit historical tool/action vocabulary without executable aliases, relabeling calls or rewriting native sources. Current project read uses selector, update/read_question and document use id, session attach uses selector and acknowledge uses id; discovery search uses scope_project_id and context_search uses selector. Knowledge IDs never identify project owners. Historical shared-name get/resume/status/refresh/leave remain visible with their original actions. Context attribution follows each tool's field contract: `context.id` is a knowledge ID, never a project owner; project attach/read uses `selector` and scoped search uses `scope_project_id`.
+### Evidence references and call identity
+
+Each reference includes its source pin, native entry/call identity, physical location and provenance. Pi also emits `pi-history:v1/<encoded-session>/<encoded-entry>`; AGY references the exact file/step, not an invented installed URI handler. References do not preserve deleted sources or authorize opening neighbors.
+
+Pi call IDs are opaque provider/recorder identifiers (including `|`, `/`, `+`, `=` and lengths beyond 200). They are checked separately from entry IDs, with a 1024-character non-control limit.
+
+### Current and historical API attribution
+
+Analytics recognizes current API4 and explicit historical tool/action vocabulary without executable aliases, relabeling calls or rewriting native sources. Historical shared-name `get`/`resume`/`status`/`refresh`/`leave` remain visible with their original actions. Attribution follows each tool's field contract:
+
+| Owner field        | Current tool/action                                                                         |
+| ------------------ | ------------------------------------------------------------------------------------------- |
+| `selector`         | `context_project read`, `context_session attach`, `context_search`                          |
+| `id`               | `context_project update`/`read_question`, `context_document`, `context_session acknowledge` |
+| `scope_project_id` | `context_discovery search`                                                                  |
+
+Knowledge IDs, including historical `context.id`, never identify project owners.
 
 ## What the evidence can establish
 
@@ -93,6 +109,10 @@ Evidence references include the source pin, native entry/call identity, physical
 - **Usage:** preserve native categories/columns and recorded provenance. Pi reasoning is part of output and cacheWrite1h part of cacheWrite; do not add subsets again. Nested usage already included in outer results is not counted twice. Provider-reported totals differ from catalog/mixed recorded estimates; none is invoice verification. AGY billing/cache inclusion, cost and duration are unavailable in the supported schema, not universally absent or zero.
 
 Report descriptive behavior and comparisons with cohort/format/coverage qualifications. Do not allocate all session tokens to Context, infer tokens from bytes, sum unresolved copied work as a unique total, or claim causal efficiency from uncontrolled before/after data. No automatic report store, knowledge promotion, project attachment or publication is part of this helper.
+
+## Module navigation
+
+Start with `cli.ts` for command validation and dispatch. `pi.ts` and `antigravity.ts` interpret their native formats; `evidence.ts` owns pinned source reads and input budgets. Keep those scan-work guarantees distinct from MCP recap, which reads its whole transcript file before bounding returned excerpts.
 
 ## Verification
 

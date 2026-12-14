@@ -57,7 +57,7 @@ function decodeCursor(value: string): Cursor {
   }
 }
 
-/** Search owned current records, not an inherited resume bundle or an archive of every revision. */
+/** Project-memory search; the exported knowledge name is retained for compatibility. */
 export async function searchKnowledge(
   root: string,
   input: ProjectSearchInput,
@@ -105,7 +105,7 @@ export async function searchKnowledge(
   return response();
 }
 
-/** Unpaged project-memory matching shared by the public pager and unified discovery. */
+/** Unpaged project-memory matching; the exported knowledge name is retained for compatibility. */
 export async function collectKnowledgeMatches(
   root: string,
   input: { query: string; view: "active" | "full"; owner?: Located },

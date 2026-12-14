@@ -6,10 +6,11 @@ import { withRead } from "../shared/database.ts";
 import { list, locate } from "../projects/storage.ts";
 import { projectReadView } from "../projects/session.ts";
 import { discoverySummary } from "../projects/search.ts";
-import { collectKnowledgeMatches } from "../projects/project-search.ts";
-import { cursorPage, excerpt } from "../shared/retrieval.ts";
+import { collectKnowledgeMatches as collectProjectMemoryMatches } from "../projects/project-search.ts";
+import { cursorPage, excerpt, validateListOptions } from "../shared/retrieval.ts";
 import {
-  currentKnowledge,
+  listKnowledgeEntries,
+  knowledgeSummary,
   readKnowledge,
   renderKnowledgeCore,
   validateKnowledgeId,
@@ -102,15 +103,12 @@ export function validateContextInput(input: unknown): asserts input is ContextIn
   if (["list", "search"].includes(input.action)) {
     if (input.kind !== undefined && !["project", "knowledge", "all"].includes(input.kind))
       throw new Error("Invalid entity kind");
-    limit(input.limit, input.action === "list" ? 50 : 20);
-    if (input.cursor !== undefined) text(input.cursor, 10000, "cursor");
+    if (input.action === "list") validateListOptions(input);
+    else {
+      limit(input.limit, 20);
+      if (input.cursor !== undefined) text(input.cursor, 10000, "cursor");
+    }
   }
-  if (
-    input.action === "list" &&
-    input.include_closed !== undefined &&
-    typeof input.include_closed !== "boolean"
-  )
-    throw new Error("include_closed must be boolean");
   if (input.action === "search") {
     text(input.query, 2000, "query");
     if (input.scope_project_id !== undefined) validateKnowledgeId(input.scope_project_id);
@@ -122,27 +120,6 @@ export function validateContextInput(input: unknown): asserts input is ContextIn
   if (input.action === "read") {
     if (input.kind === "knowledge") validateKnowledgeRead(input);
   }
-}
-function kbSummary(entry: KnowledgeEntry) {
-  return {
-    kind: "knowledge" as const,
-    id: entry.id,
-    title: entry.payload.title,
-    summary: entry.payload.summary,
-    scope: entry.payload.scope,
-    revision: entry.revision,
-    lifecycle: entry.lifecycle,
-    replacement_id: entry.replacement_id,
-    read: { tool: "context_knowledge", action: "read", id: entry.id },
-  };
-}
-function entries(root: string): KnowledgeEntry[] {
-  return withRead(root, (db) =>
-    db
-      .prepare("SELECT id FROM knowledge_entries ORDER BY id")
-      .all()
-      .map((row) => currentKnowledge(db, String(row.id))),
-  );
 }
 /** Domain discovery never attaches, starts, refreshes or observes project session bookkeeping. */
 export async function contextOperation(root: string, input: unknown) {
@@ -172,9 +149,9 @@ export async function contextOperation(root: string, input: unknown) {
             .sort((a, b) => a.id.localeCompare(b.id))
         : []),
       ...(kind !== "project"
-        ? entries(root)
+        ? listKnowledgeEntries(root)
             .filter((entry) => include_closed || entry.lifecycle === "current")
-            .map(kbSummary)
+            .map(knowledgeSummary)
         : []),
     ];
     return cursorPage(
@@ -237,7 +214,7 @@ export async function contextOperation(root: string, input: unknown) {
       });
     }
     // Retain the existing record/artifact literal search and its real positioned, pinned targets.
-    const projectMatches = await collectKnowledgeMatches(root, { query, view, owner: scope });
+    const projectMatches = await collectProjectMemoryMatches(root, { query, view, owner: scope });
     for (const { hit } of projectMatches) {
       const row = rows.find((row) => row.todo.id === hit.owner_id);
       if (!row) throw new Error("Project source changed; restart search");
@@ -273,7 +250,7 @@ export async function contextOperation(root: string, input: unknown) {
             ),
         )
       : undefined;
-    for (const entry of entries(root)) {
+    for (const entry of listKnowledgeEntries(root)) {
       if (
         (linkedIds && !linkedIds.has(entry.id)) ||
         (view === "active" && entry.lifecycle !== "current")
@@ -311,7 +288,7 @@ export async function contextOperation(root: string, input: unknown) {
         id: entry.id,
         source: best.source,
         hit: {
-          ...kbSummary(entry),
+          ...knowledgeSummary(entry),
           source_kind: best.source,
           excerpt: excerpt(best.text, query, 398),
           in_active_context: entry.lifecycle === "current",

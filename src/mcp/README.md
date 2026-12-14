@@ -26,13 +26,14 @@ flowchart LR
 ```
 
 - **Approval authority:** Unlike Pi's interactive `ctx.ui.confirm()`, MCP mutations requiring sign-off (`context_knowledge`, `context_link`, direction-changing `context_project action=update`) require explicit current-conversation `approval_evidence`.
-- **External relationships:** Both hosts expose the same 8 tools. Use `context_project update` with `changes.external_links` for relationship metadata and useful observations, not provider execution. The Linear tool is retired, with no alias or replacement sync. See [the shared contract and explicit schema2 migration](../core/README.md#external-project-links); existing authorized external tools and host/agent policy own external effects and confirmations.
+- **External relationships:** Both hosts expose the same 8 tools. Use `context_project update` with `changes.external_links` for relationship metadata and useful observations, not provider execution. The Linear tool is retired, with no alias or replacement sync. See the [shared relationship contract](../core/README.md#external-project-links) and [explicit migration chain](../core/README.md#explicit-all-project-cutover); existing authorized external tools and host/agent policy own external effects and confirmations.
 
-API4 is an executable catalog cutover, not a store migration. Reconnect/reload the client catalog and explicitly call `context_session refresh` only under coordinated adoption authority. Generic MCP has no native compaction event stream or automatic post-compaction injection guarantee.
+For an existing installation, coordinate client catalog reload/reconnect and an explicit `context_session refresh`; these do not migrate the store. See [core compatibility and activation](../core/README.md#compatibility-and-activation). Generic MCP has no native compaction event stream or automatic post-compaction injection guarantee; follow the [shared reconciliation and compaction rules](../core/README.md#reconciliation-and-compaction).
 
 ## Response Policy
 
-- **Complete orientation:** `context_session` attach/refresh and `context_recap` return complete, sectioned Markdown text with full explanations, source attribution and pinned read targets. Their full canonical JSON values remain in `structuredContent`; text is intentionally no longer JSON-parseable or text-equal to that object. Context does not slice these responses mid-document. Shared rendering lives in `core/projects/brief.ts`; this adapter owns the host guidance/envelope, and `recap.ts` owns bounded transcript collection. Both attachment orientation and recap use context_model3: one exact Brief descriptor/body, one document_index and one-hop direct-source Brief grounding. Topics and the immutable source archive are descriptors only. Recap does not refresh, observe or acknowledge the loaded brief.
+- **Complete orientation:** `context_session` attach/refresh and `context_recap` return complete, sectioned Markdown text with full explanations, source attribution and pinned read targets. Full canonical JSON remains in `structuredContent`; text is not JSON-parseable or text-equal to that object. Context does not slice these responses mid-document. Shared rendering lives in `core/projects/brief.ts`; this adapter owns the host guidance/envelope. Both responses use the [shared orientation contract](../core/README.md#what-a-project-read-or-attachment-loads): Brief body, document index and one-hop direct-source Brief grounding, with topic/archive descriptors only.
+- **Recap evidence:** `recap.ts` reads the entire supplied transcript file; input file size is not capped here. It returns a bounded sample of recent excerpts (up to 12 entries, 1000 characters each), excluding thinking, system messages and image bytes. Recap does not refresh, observe or acknowledge the loaded brief.
 - **Other results:** Ordinary JSON displays retain the 45,000-character text limit and truncation notice. Successful mutations use compact text receipts while retaining their full structured results. Record/artifact readers continue returning the same bounded page in text and structured content.
 - **Client boundary:** MCP clients own output limits, offloading and model context budgets. Complete server text does not guarantee that a client exposes every field to its model or that the model has read it.
 
@@ -42,9 +43,9 @@ Normal attach/refresh stores `selected_meta.brief_tokens` as a character-based e
 
 ### Project reads and writes
 
-Pi and MCP `context_project read` share active/full project read views with SQL-derived document descriptors, never a JSON catalog. Existing Brief/topic updates require current owner revision and expected_version in every mode; omitted metadata stays unchanged, Brief omits kind, and archives reject writes. Compact artifact receipts are flat `{saved:true, revision, artifact_id, version, status?}`; complete updated structured values retain the SQL catalog.
+Pi and MCP share [project read views, document pins, authoring bounds and receipts](../core/README.md#read-load-and-edit). Reads return SQL-derived descriptors, never a JSON catalog. MCP keeps complete updated structured values alongside compact mutation text receipts.
 
-Checkpoint accepts only metadata/questions/external_links and explicit outcome approval evidence. Both adapters reject retired fields before replay. A matching latest key defers exact digest/session replay to core without preview or UI; fresh calls check revision first. Knowledge and link authority remain separate. Source archives may exceed the 100000-character authoring cap only as immutable migration source, never editable content. Installation/reconnection does not migrate a live store; coordinate explicit all-project cutover separately.
+[Checkpoint ordering and consent](../core/README.md#checkpoint-ordering-and-consent) also live in core: reject retired fields before replay, defer matching latest keys for exact digest/session replay without preview or UI, and check fresh revisions first. MCP needs explicit outcome approval evidence; knowledge and link authority remain separate. For an older store, follow the [explicit cutover instructions](../core/README.md#explicit-all-project-cutover), not installation/reconnection.
 
 ## Session Isolation Matrix
 
@@ -57,8 +58,8 @@ Checkpoint accepts only metadata/questions/external_links and explicit outcome a
 
 ## Module Ownership
 
-| Module             | Responsibility                                                                                                                           |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `server.ts`        | `@modelcontextprotocol/sdk` stdio server (`createContextMcpServer`), augmented schema validation, tool dispatch                          |
-| `session-store.ts` | Per-conversation JSON state (`selected`, `acknowledged`, `watch`, `last_drift_key`, `transcript_path`) shared with hooks                 |
-| `recap.ts`         | `mcpRecap()` + bounded `transcript.jsonl` parser (Antigravity step schema + generic JSONL fallback; excludes thinking & system messages) |
+| Module             | Responsibility                                                                                                                                                 |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server.ts`        | `@modelcontextprotocol/sdk` stdio server (`createContextMcpServer`), augmented schema validation, tool dispatch                                                |
+| `session-store.ts` | Per-conversation JSON state (`selected`, `acknowledged`, `watch`, `last_drift_key`, `transcript_path`) shared with hooks                                       |
+| `recap.ts`         | `mcpRecap()`; reads the whole transcript file, then bounds returned excerpts (Antigravity steps + generic JSONL fallback; excludes thinking & system messages) |
