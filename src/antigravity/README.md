@@ -4,7 +4,7 @@ Shared declarative plugin bundle for **Antigravity Desktop (2.0)**, **Antigravit
 
 ## Installation
 
-Prepare the intact checkout and its dependencies using the [root guide](../../README.md#installation), with `CONTEXT_ROOT` set to its absolute path. Register the plugin with a symlink:
+[Prepare the checkout](../core/README.md#prepare-the-checkout), then register the plugin with a symlink:
 
 ```sh
 mkdir -p "$HOME/.gemini/config/plugins"

@@ -1,96 +1,44 @@
 # Context
 
-**Pick up a project without reconstructing the conversation.** Context gives agents in Pi, Antigravity and other MCP clients a shared memory of the work: where it stands, what you've tried and why you chose this approach.
+**Start a new session without starting over.** Context gives coding agents a shared memory of your project across sessions and worktrees.
 
-## Why Context
-
-A new session should pick up the work like a teammate who's been there from the start. A long session should stay just as clear when the host repeatedly summarizes older messages (compaction).
-
-Suppose you ask, _“Can we publish reports automatically now?”_ The task list says the exporter is done. The project Brief says embargoed reports still need manual approval. The next step is to check the release policy, not switch on automation.
+A new agent can see where the work stands, what you’ve tried and why you chose this approach. That understanding stays available even after repeated conversation compactions.
 
 ## How it works
 
-```mermaid
-flowchart TD
-    New["New session"] -->|Attach a project| Brief["Read the Brief and topic index"]
-    Pi["Attached Pi session after compaction"] -->|Next normal request| Brief
-    Brief -->|Follow relevant sources| Work["Continue the work"]
-    Work --> Changed{"Would this change a future decision?"}
-    Changed -->|Yes| Update["Update the owning explanation and verify it"]
-    Changed -->|No| Skip["Leave the detail in the work history"]
-```
+1. **Attach a project.** The agent gets a Brief and a topic index. The Brief explains where the work stands, what’s unresolved and which constraints matter.
+2. **Follow the reasoning.** Open a topic for the decision, alternatives and evidence. Search when you don’t know where to look.
+3. **Update what changed.** Keep decisions, constraints and open questions current. Leave routine activity in Git and the conversation.
 
-The agent decides what to preserve. Context doesn't save every turn or guarantee lossless recall. Pi owns compaction; generic MCP clients must [manage their own refresh](src/mcp/README.md#request-pipeline).
+The agent chooses what to save. Context doesn’t record every turn, and a saved decision doesn’t grant permission to act.
 
-## What it keeps
+## Architecture
 
-| Question                                 | Where to look                                                                      |
-| ---------------------------------------- | ---------------------------------------------------------------------------------- |
-| What's the goal? What's open or blocked? | Project status, questions, prerequisites and external links                        |
-| What must I know before I start?         | The **Brief**: current approach, constraints, uncertainties and where to read more |
-| Why did we do it this way?               | **Topics**: decisions, alternatives, research and sources                          |
-| What applies beyond this project?        | **Knowledge**: a separate library, maintained only by explicit request             |
-
-**Memory isn't permission.** Sessions can see what was agreed without inheriting permission to act. Links don't sync trackers. The host owns tasks, delegation and execution permissions.
-
-## Installation
-
-Use **Node.js 26+**. Keep the checkout intact; the adapters import the shared core.
-
-```sh
-export CONTEXT_ROOT="$HOME/code/context" # absolute path to your checkout
-cd "$CONTEXT_ROOT"
-npm ci
-```
-
-- **Pi:** try `pi -e "$CONTEXT_ROOT/src/pi/index.ts"` or [install persistently](src/pi/README.md#installation). Use `/context` for help.
-- **Antigravity:** [register the plugin](src/antigravity/README.md#installation) from `$CONTEXT_ROOT/src/antigravity`.
-- **Other MCP clients:** [configure stdio](src/mcp/README.md#configuration) to run `node "$CONTEXT_ROOT/src/mcp/server.ts"`.
-
-### Existing installations
-
-Updating files doesn't migrate data or reload clients. Check [compatibility](src/core/README.md#compatibility-and-activation) before opening an older store. Follow the [explicit migration chain](src/core/README.md#explicit-all-project-cutover) or [Pi session recovery](src/pi/README.md#resume-sessions-after-the-label-cleanup) as applicable.
-
-## Tools available to the agent
-
-| To…                                                           | Use                 |
-| ------------------------------------------------------------- | ------------------- |
-| Find a project or change its metadata                         | `context_project`   |
-| Attach, refresh, reconcile or detach                          | `context_session`   |
-| Read or maintain the Brief and topics                         | `context_document`  |
-| Find project passages, matching projects or knowledge entries | `context_search`    |
-| Check progress without refreshing                             | `context_recap`     |
-| Maintain reusable knowledge                                   | `context_knowledge` |
-| Manage associations and required sources                      | `context_link`      |
-
-**Where does “embargo” appear?** By default, `context_search` returns separate hits for the Brief and each matching topic. **Which projects or knowledge entries mention it?** Set `scope: "all"` for one hit per project or entry. Use `selector` to narrow either search to a project and its direct sources. [Search options](src/core/README.md#questions-search-and-topic-visibility).
-
-## Code organization
-
-The same seven tools reach one TypeScript core through two adapters:
+Each session chooses its own project. Both adapters use the same core to validate changes and keep revision history. Sessions using the same store share project memory, not conversation history.
 
 ```mermaid
 flowchart TD
-    Pi["Pi extension"] -->|Calls directly| Core["Core: validation, history and transactions"]
-    Plugin["Antigravity plugin"] -->|Starts| MCP["MCP server"]
-    Client["Other MCP clients"] -->|Call over stdio| MCP
-    MCP -->|Calls| Core
+    Pi["Pi extension"] -->|Direct calls| Core["Shared TypeScript core"]
+    AG["Antigravity plugin"] -->|Starts| MCP["MCP server"]
+    Other["Other MCP clients"] -->|stdio| MCP
+    MCP --> Core
     Core -->|Reads and writes| DB[("Local SQLite")]
 ```
 
-The default store is `~/.local/share/context/context.sqlite`. To trace a change, start at the caller and follow it into the shared rule.
+[Pi](src/pi/README.md) reloads the Brief and index on the next normal request after compaction. [Antigravity](src/antigravity/README.md) uses hooks to flag changes. Other [MCP clients](src/mcp/README.md) refresh explicitly.
 
-| Working on…                            | Start here                                                                                    |
-| -------------------------------------- | --------------------------------------------------------------------------------------------- |
-| Project memory, knowledge or links     | [Core module map](src/core/README.md#module-ownership)                                        |
-| Session recovery and compaction        | [Pi lifecycle](src/pi/README.md#request--lifecycle-flow) · [Registration](src/pi/register.ts) |
-| Tool dispatch and session isolation    | [MCP guide](src/mcp/README.md) · [Server](src/mcp/server.ts)                                  |
-| Conversation hooks and status displays | [Antigravity bundle](src/antigravity/README.md#plugin-bundle-anatomy)                         |
+## Tools available to the agent
 
-### Read-only usage analysis
+| Tool                | Use it to                                                                         |
+| ------------------- | --------------------------------------------------------------------------------- |
+| `context_project`   | Find a project by title or goal. Manage status, questions and prerequisites.      |
+| `context_session`   | Check the current attachment, attach, refresh, reconcile or detach.               |
+| `context_recap`     | Answer “Where did we leave off?” using saved sources and recent conversation.     |
+| `context_search`    | Find passages in project memory or discover matching projects and knowledge.      |
+| `context_document`  | Read or update the Brief and topics.                                              |
+| `context_knowledge` | Read and explicitly maintain reusable knowledge outside any one project.          |
+| `context_link`      | Connect related projects and knowledge, or specify which sources a project loads. |
 
-The optional [usage skill](src/antigravity/skills/context-usage-analyze/SKILL.md) and [standalone CLI](src/usage/README.md) inspect authorized session snapshots. They don't add tracking or require a running MCP server.
+For example, `context_search` with `query: "caching"` finds matching passages across projects. Add `selector` to narrow the search to one project and its direct sources, or `scope: "all"` for one hit per project or knowledge entry.
 
-## Development
-
-Run `npm run check` for lint, formatting, types and available suites. See [testing Context](tests/README.md) for Pi SDK setup and which scenario to extend.
+[Core and storage](src/core/README.md) · [Usage analysis](src/usage/README.md) · [Tests](tests/README.md)

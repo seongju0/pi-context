@@ -4,7 +4,7 @@ In-process Pi extension registering the 7 Context tools, `/context` command, pro
 
 ## Installation
 
-Use Node.js 26+ and install the checkout's dependencies as described in the [root guide](../../README.md#installation). Set `CONTEXT_ROOT` to that checkout's absolute path. Keep the checkout intact and choose one discovery route:
+[Prepare the checkout](../core/README.md#prepare-the-checkout), then choose one discovery route:
 
 ```sh
 # Try in one session:

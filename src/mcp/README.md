@@ -4,7 +4,7 @@ Host-agnostic Model Context Protocol server (`@modelcontextprotocol/sdk`) exposi
 
 ## Configuration
 
-After [preparing the checkout](../../README.md#installation), configure your MCP client to run `node /absolute/path/to/context/src/mcp/server.ts` over stdio using Node.js 26+. The client owns process startup and reconnection; the server is not an HTTP endpoint.
+[Prepare the checkout](../core/README.md#prepare-the-checkout), then configure your MCP client to run `node /absolute/path/to/context/src/mcp/server.ts` over stdio using Node.js 26+. The client owns process startup and reconnection; the server is not an HTTP endpoint.
 
 | Variable              | Default                                                                             | Purpose                                                                        |
 | --------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |

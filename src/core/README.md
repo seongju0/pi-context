@@ -2,6 +2,10 @@
 
 Node.js 26+ (`node:sqlite`) owns project memory, reusable knowledge and relationships without host SDK/UI dependencies. Pi and MCP share these operations; Antigravity uses MCP.
 
+## Prepare the checkout
+
+From the repository root with Node.js 26+, run `npm ci` and set `export CONTEXT_ROOT="$PWD"`. Keep the checkout intact: both adapters import the shared core. For an existing store, check [compatibility](#compatibility-and-activation) before opening it.
+
 ## Storage configuration
 
 Default: `~/.local/share/context/context.sqlite`. `CONTEXT_STORE_PATH` accepts a directory or explicit `.sqlite` / `.db` path. Ordinary `withRead` can initialize a missing store. `withExistingRead` requires an existing supported store and initializes no domain data; SQLite may manage WAL/SHM sidecars. Never use the default store for synthetic checks.
