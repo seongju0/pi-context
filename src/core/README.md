@@ -16,7 +16,10 @@ Source archive         exact pre-cutover owner JSON, historical and immutable
 Native history / QA    execution receipts
 ```
 
-Project5 has no live current_state, evidence, decisions, references, next_actions or artifacts array. There is no approval register or typed decision query. Authored agreement prose is useful provenance, not enforcement of arbitrary prose or permission to act. A changed outcome requires actual user evidence or native Pi confirmation; core stamps only the current outcome's optional `outcome_approval` scalar. Unrelated writes preserve it. Knowledge/link maintenance retains independent current-request authority gates.
+Project5 replaces the old `current_state`, evidence, decisions, references, next_actions and artifacts fields. There's no decision register or approval query.
+
+- **Outcome changes** need user evidence or native Pi confirmation. Only the current outcome gets an optional `outcome_approval`; unrelated writes preserve it.
+- **Agreement in prose** explains a decision. It doesn't authorize execution. Knowledge and links have separate consent gates.
 
 ## Compatibility and activation
 
@@ -24,11 +27,11 @@ These version numbers describe different contracts, not successive names for one
 
 | Boundary           | Current contract                                                                 | Compatibility / adoption                                                                                                                                                                                                                |
 | ------------------ | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Executable tools   | API4: the [eight advertised tools](../../README.md#tools-available-to-the-agent) | Old names/actions are not aliases; hard-coded callers must update. The catalog cutover preserves IDs, opaque version tokens, history, fixed worker grants and current `context-*` journal labels; it does not itself migrate the store. |
+| Executable tools   | API6: the [seven advertised tools](../../README.md#tools-available-to-the-agent) | Old names/actions are not aliases; hard-coded callers must update. The catalog cutover preserves IDs, opaque version tokens, history, fixed worker grants and current `context-*` journal labels; it does not itself migrate the store. |
 | Persistent store   | SQLite schema4 / Project5 (`user_version=4`, store `context_model=5`)            | Ordinary reads never migrate older stores. Schema2/Project3 needs the explicit schema2→3 external-links conversion, then schema3→4 project-memory conversion; intermediate schema3 is not a current-runtime fallback.                   |
 | Loaded orientation | `context_model:3`                                                                | Brief/index/one-hop grounding envelope described [below](#read-load-and-edit); distinct from the store's `context_model` marker.                                                                                                        |
 
-Editing or installing this checkout does not activate a host or prove live adoption. Coordinate migration, client reload/reconnect and fresh orientation separately. Pi refreshes marked API3 boundaries through its normal restore/request path; MCP clients must reload their tool catalog and call `context_session refresh`. See [explicit all-project cutover](#explicit-all-project-cutover) for operational gates and [Pi session recovery](../pi/README.md#resume-sessions-after-the-label-cleanup) for retired journal labels.
+Editing or installing this checkout does not activate a host or prove live adoption. Coordinate migration, client reload/reconnect and fresh orientation separately. Pi refreshes older marked boundaries to API6 through its normal restore/request path; callers that used top-level `todo` or `documents` from writes must switch to flat receipt fields or explicit reads. There is no legacy write response mode. MCP clients must reload their tool catalog and call `context_session refresh`. See [explicit all-project cutover](#explicit-all-project-cutover) for operational gates and [Pi session recovery](../pi/README.md#resume-sessions-after-the-label-cleanup) for retired journal labels.
 
 ## SQLite schema4 / Project5 invariants
 
@@ -60,13 +63,18 @@ Document ordinals are nonnegative and unique per owner. Brief is ordinal 0 and e
 
 Descriptors are source-qualified: `{source_owner_id,artifact_id,role,kind,format,title,description,lifecycle,required,version,chars,applies_to,read_only,read}`. Versions are opaque; `.md` tokens do not imply physical files or content type. Character pages stay at most 12000 characters, with pinned continuations; line reads require current `expected_version` on every page and return hash anchors.
 
+A document descriptor's `read` object works as-is in the full Pi and MCP `context_document` tools. Only reads accept the optional `tool: "context_document"` label. Other tools and legacy scoped readers retain their own input contracts.
+
+- **Characters:** pass `descriptor.read`, then add `offset: page.next_offset` and `expected_version: page.version` until `next_offset` is null.
+- **Lines:** add `start_line` and `end_line` to the pinned target. Don't send `offset` or `limit` with them.
+
 ### How to author and read back documents
 
 - **Create a topic:** Require title/kind/description/lifecycle/required/body; new kind is research/design and `applies_to` is empty if supplied. The 200-topic bound excludes intrinsic roles.
 - **Update an existing document:** Require current owner revision AND `expected_version`, including metadata-only/full-body updates. Omitted metadata stays unchanged. Omit kind for Brief or to preserve an imported historical kind.
 - **Edit bodies:** `body`/`body_edits` are exclusive. Anchored edits use original nonoverlapping ranges; Brief/topic authoring stays capped at 100000 characters. Brief cannot be hidden, retired or weakened from current/required.
 - **Read an archive:** Archive is migration-only, JSON and immutable. Its exact source body may exceed 100000 characters: a preservation exception, NOT larger editable bounds or a generic archive authoring API.
-- **Use receipts:** Compact save receipt is flat `{saved:true,revision,artifact_id,version,status?}`; full structured output retains refreshed SQL metadata. `saveArtifact` returns the affected ID directly, never inferred by list order.
+- **Use receipts:** Both tool surfaces return only `{saved:true,revision,version,status?}`, plus `artifact_id` on creation. Existing edits keep their submitted document ID. Read the project for its catalog. Internally `saveArtifact` returns the affected ID directly, never inferred by list order.
 - **Handle uncertainty:** After uncertain writes inspect current catalog/body before retrying. No automatic rebase, multi-document atomicity or guaranteed undo.
 
 ### Chaining confirmed document saves
@@ -91,29 +99,51 @@ require receiptB.saved
 read back consequential changed excerpts of A/B at their returned/current pins
 ```
 
-Ordinary clients consume the compact JSON receipt; Pi codemode callers can instead use the existing full result's `todo.revision` and the matching document's catalog `current_version`. Not every programmatic tool result is the compact JSON object. Never substitute A's returned version for B's pin or decode opaque version filenames into revisions.
+Use the receipt fields directly in Pi and MCP structured results. To check A, read with `id: owner`, `artifact_id: A.artifact_id` and `expected_version: receiptA.version`. Never infer revisions from filenames or use A's pin for B.
 
-An immediate returned revision can replace a redundant owner read only when the caller already has the needed current source/pins and knows of no intervening drift or uncertain effect. Separate saves are not a transaction: B can reject after A succeeds. Preserve A's success; on drift or uncertain effects inspect the current catalog and relevant bodies before deciding or retrying. Never blindly replay a save or assume automatic rebase/undo. A positive receipt proves persistence, not correct semantic targeting.
-
-Read back consequential changed excerpts before handoff, keeping needed scope, negation and approval qualifiers visible locally. This requires neither a saved-body echo nor a whole-store scan or full document reacquisition. Document saves do not acknowledge project-wide reconciliation: after all consequential understanding is reconciled, explicitly acknowledge with the attached owner's id and a truthful reason/explanation.
+| Situation                            | Next step                                                                                                                   |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| A confirmed, B's pin known, no drift | Carry A's owner revision forward. Keep B's own pin.                                                                         |
+| B rejects after A succeeds           | A stays saved. Inspect current sources; don't replay A.                                                                     |
+| Drift or uncertain result            | Check the catalog and affected bodies before retrying.                                                                      |
+| Both confirmed                       | Read back the changed excerpts, including scope, exceptions and approval limits. A receipt proves persistence, not meaning. |
 
 ### Questions, search and topic visibility
 
 - Question-only `context_project action=read_question` retains bounded revision-pinned reads.
-- Literal search covers metadata/questions and direct explicit Brief/topic sources; archive body is full-view historical provenance only. No reconstructed decision query, FTS or recursive neighbor search.
+  Use `context_project search` to locate a project by title or outcome. Use `context_search` for literal content matches:
+
+| Scope               | Default results                                               | Example question                              |
+| ------------------- | ------------------------------------------------------------- | --------------------------------------------- |
+| `project` (default) | `passages`: separate matching fields, questions and documents | Where did we discuss embargoes?               |
+| `knowledge`         | `entities`: one best hit per library entry                    | Which reusable policies mention embargoes?    |
+| `all`               | `entities`: one best hit per project or entry                 | Which projects or policies mention embargoes? |
+
+`results: "entities"` alone searches both; add `scope: "project"` for projects only. Passages require project scope and don't enumerate every occurrence in a document. Omit `selector` for store-wide search, even while attached. A selector limits search to a project, its direct sources and linked knowledge as applicable. No recursive traversal. Archive text is historical and searchable only in full view.
+
+**From API4:** Replace `context_discovery search` with `context_search` using `results: "entities"`, `scope` instead of `kind`, and `selector` instead of `scope_project_id`. Drop `action`. For browsing, use `context_project list` (`include_done`) and `context_knowledge list` (`include_closed`) separately. There is no combined list cursor.
+
 - Tighten hides/restores/retires topics; unhiding a reference/superseded topic does not promote lifecycle. Refs remain `context_link`'s responsibility.
 
 ## Maintaining current understanding
 
-Topics own detailed rules and reasons; the Brief stays concise with current qualifications and read routes. This is targeted maintenance, not permission to reorganize target-project memory, create a second index or perform size-only cleanup.
+**Would the next session make a different decision?** Keep the reason in its topic. Put only the context needed to start safely in the Brief.
 
-Identify the old rule and affected representations, read current pinned sources, then replace or qualify contradicted claims in their owning documents. Preserve reasons, negation, uncertainty and source of agreement. Check changed excerpts before handoff. Literal search is not proof that every affected explanation was found. Direct-source access does not authorize edits to another owner or knowledge library. Consult historical source when current documents do not explain a governing constraint; do not infer currentness/approval, and ask on contradictions.
+1. Find the old claim and related qualifications. Read current pinned sources. Literal search can miss related wording.
+2. Check scope before merging. “Installed” and “active” describe different things. Qualify both; replace stale statements in place.
+3. Verify the changed excerpts. Keep reasons, negation, uncertainty and who agreed to what. Ask about unresolved conflicts.
 
-The format cutover is not thematic reorganization, semantic curation or identical initial exposure: former findings seed a transitional Brief, while former decisions/references remain available in exact archive source. No measured token benefit, semantic adherence or lossless continuity follows from renderer/source or mechanical synthetic tests.
+Source access doesn't authorize edits to another project or the knowledge library. Don't create a parallel index or prune by size.
+
+**Migrated projects:** former findings seed the Brief. Consult the immutable archive for earlier decisions and references missing from current sources. Migration preserves history, not identical initial exposure, editorial quality or permission.
 
 ### Reconciliation and compaction
 
 A document save preserves that document, not project-wide reconciliation. Use `context_session acknowledge` with `no_change` only when no unsaved consequential understanding remains, including after saves; `needs_approval` preserves an unresolved question, never approval. After compaction, load the current Brief/index and reopen relevant topics at current pins before acting.
+
+### Write results
+
+Show what changed, not what the caller submitted. For example, acknowledgement returns only `acknowledged: true` for both reasons, without the submitted explanation. `needs_approval` still records a question and may advance the owner revision; read before a subsequent edit. Project creates return generated `id` and `revision`, plus `dependency` when prerequisites exist; updates return `revision`, generated question/link IDs and applicable status/dependency effects (IDs/status, no titles). Matching key replay preserves addition IDs but may omit transition-only status and dependency effects; read the project for current state. Topic-state writes return `saved`, `revision` and `context_refreshed: false`. Displayed and structured write receipts agree; rich domain results stay internal. Knowledge/link accepted/current revisions and generated IDs are unchanged. In codemode, use returned IDs and revisions directly rather than printing whole results. Keep errors visible.
 
 ## Checkpoint ordering and consent
 
@@ -150,15 +180,16 @@ The retained older `migrate-external-links.ts inspect/apply/verify` command is f
 
 ## Module ownership
 
-- `projects/state.ts`: Project5 validation, metadata/questions/outcome consent.
-- `projects/storage.ts`: transactional CRUD/checkpoint and latest-key replay.
-- `projects/documents.ts`: synchronous SQL document metadata/revision operations inside the caller connection/transaction.
-- `projects/artifacts.ts`: public document saves and existing character/line/hash editor.
-- `projects/session.ts`, `brief.ts`: shared read views/orientation and pure complete Markdown.
-- `projects/delegation.ts`: fixed exact owner/document/current-version grants, existing-only transactions; retained old bytes never satisfy a stale grant.
-- `projects/records.ts`, `project-search.ts`, `tightening.ts`: questions, bounded literal search and topic visibility.
-- `projects/dependencies.ts`: acyclic prerequisite DAG/readiness, not execution authority.
-- `knowledge/library.ts`, `links/links.ts`: independent knowledge/relationship authority and history. Knowledge origin may identify an exact historical committed composite tuple; worker grants remain current-only.
-- `discovery/discovery.ts`: shared read-only facade.
-- `shared/database.ts`, `operations.ts`, `schemas.ts`, `receipts.ts`, `guidance.ts`: infrastructure and shared tool contracts.
-- Frozen legacy codecs and explicit migration modules/CLIs: offline preservation, never ordinary runtime fallback.
+| Follow this operation                                    | Source inside `src/core/`                                                                                                           |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Validate a project, questions or an outcome change       | [State](projects/state.ts) · [Action fields](projects/inputs.ts)                                                                    |
+| Commit a checkpoint or replay the latest key             | [Storage](projects/storage.ts) · [Database](shared/database.ts)                                                                     |
+| Read pages or apply anchored edits within a transaction  | [Document API](projects/artifacts.ts) → [SQL documents](projects/documents.ts)                                                      |
+| Load and display project memory                          | [Read views](projects/session.ts) → [Markdown](projects/brief.ts)                                                                   |
+| Retrieve questions, search passages or change visibility | [Records](projects/records.ts) · [Search](projects/project-search.ts) · [Visibility](projects/tightening.ts)                        |
+| Check prerequisite readiness, not permission             | [Dependency graph](projects/dependencies.ts)                                                                                        |
+| Check fixed owner/document/current-version grants        | [Scoped readers](projects/delegation.ts) — existing store only; historical bytes don't satisfy stale grants                         |
+| Discover entries or maintain knowledge and links         | [Discovery](discovery/discovery.ts) · [Knowledge](knowledge/library.ts) · [Links](links/links.ts)                                   |
+| Change a shared tool contract                            | [Schemas](shared/schemas.ts) · [Operations](shared/operations.ts) · [Receipts](shared/receipts.ts) · [Guidance](shared/guidance.ts) |
+
+Knowledge origins can name historical committed versions. Legacy codecs and [migration CLIs](cli/) run offline, never as runtime fallbacks.

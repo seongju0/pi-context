@@ -762,12 +762,7 @@ try {
         saved,
         item.todo,
       );
-      assert.deepEqual(Object.keys(receipt).sort(), [
-        "artifact_id",
-        "revision",
-        "saved",
-        "version",
-      ]);
+      assert.deepEqual(Object.keys(receipt).sort(), ["revision", "saved", "version"]);
       item = saved;
       current = item.documents.find((d) => d.id === brief.id);
       const edited = await artifacts.readArtifact(root, item, brief.id);
@@ -1063,10 +1058,7 @@ try {
         () => storage.checkpoint(root, owner, 1, goalChanges, "goal", "other-session"),
         /reused/,
       );
-      assert.equal(
-        checkpointReceipt(owner, beforeGoal, item, goalChanges).display.evidence_ids,
-        undefined,
-      );
+      assert.equal(checkpointReceipt(owner, beforeGoal, item, goalChanges).evidence_ids, undefined);
       item = await artifacts.saveArtifact(root, owner, item.todo.revision, {
         id: brief.id,
         expected_version: item.documents.find((d) => d.id === brief.id).current_version,
@@ -1134,8 +1126,8 @@ try {
         "consenting-session",
       );
       const qReceipt = checkpointReceipt(owner, beforeQuestions, item, questions);
-      assert.equal(qReceipt.display.question_ids.length, 80);
-      assert.equal(new Set(qReceipt.display.question_ids).size, 80);
+      assert.equal(qReceipt.question_ids.length, 80);
+      assert.equal(new Set(qReceipt.question_ids).size, 80);
       assert.deepEqual(
         (await storage.checkpoint(root, owner, 1, questions, "question-cap", "consenting-session"))
           .todo,

@@ -143,9 +143,13 @@ export async function readArtifactLines(
   )
     throw new Error("start_line and end_line must be positive safe integers in forward order");
   if (input.offset !== undefined || input.limit !== undefined || input.body_edits !== undefined)
-    throw new Error("Line reads cannot combine character paging or body_edits");
+    throw new Error(
+      "Line reads cannot combine character paging or body_edits. Use start_line/end_line with expected_version; omit offset and limit.",
+    );
   if (typeof version !== "string" || !version.trim())
-    throw new Error("Every line read requires expected_version");
+    throw new Error(
+      "Every line read requires expected_version. Use the document descriptor’s read target with start_line and end_line.",
+    );
   const { document: artifact, bytes } = currentSource(root, item.todo.id, artifactId, version);
   const { lines } = sourceLines(bytes);
   if (start > lines.length) throw new Error("start_line is past the end");
@@ -321,7 +325,9 @@ export async function readArtifactPage(
   expectedVersion?: string,
 ) {
   if (offset > 0 && !expectedVersion)
-    throw new Error("Continuation requires expected_version from the first page");
+    throw new Error(
+      "Continuation requires expected_version from the first page. Pass its version with next_offset as offset.",
+    );
   const { document, bytes } = currentSource(root, item.todo.id, artifactId, expectedVersion);
   const { text, ...page } = textPage(bytes.toString("utf8"), offset, limit);
   return {

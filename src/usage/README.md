@@ -92,27 +92,35 @@ Pi call IDs are opaque provider/recorder identifiers (including `|`, `/`, `+`, `
 
 ### Current and historical API attribution
 
-Analytics recognizes current API4 and explicit historical tool/action vocabulary without executable aliases, relabeling calls or rewriting native sources. Historical shared-name `get`/`resume`/`status`/`refresh`/`leave` remain visible with their original actions. Attribution follows each tool's field contract:
+Analytics recognizes current API6 and explicit historical tool/action vocabulary without executable aliases, relabeling calls or rewriting native sources. Historical shared-name `get`/`resume`/`status`/`refresh`/`leave` remain visible with their original actions. Attribution follows each tool's field contract:
 
 | Owner field        | Current tool/action                                                                         |
 | ------------------ | ------------------------------------------------------------------------------------------- |
 | `selector`         | `context_project read`, `context_session attach`, `context_search`                          |
 | `id`               | `context_project update`/`read_question`, `context_document`, `context_session acknowledge` |
-| `scope_project_id` | `context_discovery search`                                                                  |
+| `scope_project_id` | Historical `context_discovery search`                                                       |
 
 Knowledge IDs, including historical `context.id`, never identify project owners.
 
 ## What the evidence can establish
 
-- **Pi:** native v3 only; current selection/brief/anchor labels, native direct calls/results, bounded `message.nestedCalls.calls[]` on toolResult messages, assistant/standalone/tool/summary usage and explicitly supplied copied-work provenance. Historical labels/native versions are coverage limits, not migrated. The v3 header does not attest recorder availability: an absent `nestedCalls` may mean no nested execution on current Pi or missing historical capture. V1 conservatively leaves that coverage unknown, so ordinary Pi sessions often remain partial even while known direct facts are usable. Nested result bodies are not persisted. Captured `ok` means pipeline status, not business correctness. A marked saved brief is not provider exposure or a measured saving.
-- **AGY:** the observed versionless typed step schema, bounded registry binding, structured Context calls and planner token columns. Exact compact/full bound path is honored. `truncated_fields` is field-local: content truncation does not erase intact arguments; call/argument truncation leaves totals or attribution incomplete. Unknown markers are coverage gaps. GENERIC result records lack explicit call linkage, so per-operation outcomes and historical selected-project intervals are not invented. `source: MODEL` is not a model-request count.
-- **Usage:** preserve native categories/columns and recorded provenance. Pi reasoning is part of output and cacheWrite1h part of cacheWrite; do not add subsets again. Nested usage already included in outer results is not counted twice. Provider-reported totals differ from catalog/mixed recorded estimates; none is invoice verification. AGY billing/cache inclusion, cost and duration are unavailable in the supported schema, not universally absent or zero.
+| Signal                                    | What it tells you                                                       | What it doesn't prove                                                                                                       |
+| ----------------------------------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Pi v3 selection, anchors and saved Briefs | Recorded project association and format                                 | Model exposure or savings                                                                                                   |
+| Pi calls and results                      | Direct attempts and recorded nested executions; `ok` is pipeline status | Business correctness. Missing `nestedCalls` means unknown coverage, not zero. Nested result bodies aren't stored.           |
+| AGY typed steps                           | Structured calls and planner token columns at the exact bound path      | Historical selection intervals or individual outcomes from unlinked GENERIC records. `source: MODEL` isn't a request count. |
+| AGY `truncated_fields`                    | Which fields were cut                                                   | Content truncation doesn't erase intact arguments. Truncated calls or unknown markers leave gaps.                           |
 
-Report descriptive behavior and comparisons with cohort/format/coverage qualifications. Do not allocate all session tokens to Context, infer tokens from bytes, sum unresolved copied work as a unique total, or claim causal efficiency from uncontrolled before/after data. No automatic report store, knowledge promotion, project attachment or publication is part of this helper.
+Report the cohort, format and gaps. Historical Pi labels aren't migrated. Keep usage categories and provenance separate:
+
+- **Pi:** reasoning is part of output; `cacheWrite1h` is part of cache writes. Don't recount nested usage included in outer results. Separate provider totals from catalog or mixed estimates.
+- **AGY:** billing, cache inclusion, cost and duration are unavailable in this schema, not zero.
+
+Don't convert bytes to tokens, count unresolved copies as unique work, attribute session totals to Context or infer causation from before/after counts. The helper doesn't attach, save, promote or publish.
 
 ## Module navigation
 
-Start with `cli.ts` for command validation and dispatch. `pi.ts` and `antigravity.ts` interpret their native formats; `evidence.ts` owns pinned source reads and input budgets. Keep those scan-work guarantees distinct from MCP recap, which reads its whole transcript file before bounding returned excerpts.
+[CLI](cli.ts) validates and dispatches. [Evidence](evidence.ts) bounds reads and verifies pins. [Pi](pi.ts) and [Antigravity](antigravity.ts) interpret native records. [MCP recap](../mcp/README.md#response-policy) has different input limits.
 
 ## Verification
 

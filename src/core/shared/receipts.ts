@@ -7,7 +7,29 @@ import { withRead } from "./database.ts";
 import { projectLinks, projectLinkSummary } from "../links/links.ts";
 import type { Changes, Todo } from "../projects/state.ts";
 import type { Located } from "../projects/storage.ts";
-import type { TighteningInput } from "../projects/tightening.ts";
+import type { effects } from "../projects/dependencies.ts";
+
+type ProjectEffects = ReturnType<typeof effects>;
+
+function dependencyReceipt(dependency: ProjectEffects["dependency"]) {
+  return {
+    dependencies_satisfied: dependency.dependencies_satisfied,
+    waiting_on: dependency.waiting_on.map(({ id, status }) => ({ id, status })),
+    review_required: dependency.review_required,
+    dependents: dependency.dependents,
+  };
+}
+
+export function createReceipt(created: ProjectEffects) {
+  return {
+    saved: true,
+    id: created.todo.id,
+    revision: created.todo.revision,
+    ...(created.todo.depends_on.length
+      ? { dependency: dependencyReceipt(created.dependency) }
+      : {}),
+  };
+}
 
 export function projectMetadata<T extends { todo: Todo }>(root: string, data: T) {
   return { ...data, links: withRead(root, (db) => projectLinks(db, data.todo.id)) };
@@ -19,13 +41,12 @@ export function discoveryMetadata<T extends { id: string }>(root: string, rows: 
   );
 }
 
-export function checkpointReceipt<
-  T extends Located & {
-    affected_dependents: unknown[];
-    dependency: unknown;
-    updated_parent?: unknown;
-  },
->(id: string, beforeTodo: Todo, updated: T, changes: Changes) {
+export function checkpointReceipt(
+  id: string,
+  beforeTodo: Todo,
+  updated: ProjectEffects,
+  changes: Changes,
+) {
   const base = updated.todo.last_checkpoint?.base_revision;
   const createdQuestions = changes.questions?.filter((question) => !question.id).length ?? 0;
   const questionIds = createdQuestions
@@ -43,34 +64,30 @@ export function checkpointReceipt<
     updated.todo.status !== beforeTodo.status ||
     JSON.stringify(updated.todo.depends_on) !== JSON.stringify(beforeTodo.depends_on);
   return {
-    full: { ...updated, ...ids },
-    display: {
-      saved: true,
-      revision: updated.todo.revision,
-      ...ids,
-      ...(updated.todo.status !== beforeTodo.status ? { status: updated.todo.status } : {}),
-      ...(changedDependencies &&
-      (updated.todo.depends_on.length ||
-        updated.affected_dependents.length ||
-        changes.depends_on !== undefined)
-        ? { dependency: updated.dependency, affected_dependents: updated.affected_dependents }
-        : {}),
-    },
+    saved: true,
+    revision: updated.todo.revision,
+    ...ids,
+    ...(updated.todo.status !== beforeTodo.status ? { status: updated.todo.status } : {}),
+    ...(changedDependencies &&
+    (updated.todo.depends_on.length ||
+      updated.affected_dependents.length ||
+      changes.depends_on !== undefined)
+      ? {
+          dependency: dependencyReceipt(updated.dependency),
+          affected_dependents: updated.affected_dependents.map((row) => ({
+            id: row.id,
+            status: row.status,
+            revision: row.revision,
+            dependencies_satisfied: row.dependencies_satisfied,
+            waiting_on: row.waiting_on.map(({ id, status }) => ({ id, status })),
+            review_required: row.review_required,
+          })),
+        }
+      : {}),
   };
 }
-export function tightenReceipt<T extends Located & { dependency: unknown }>(
-  id: string,
-  _expectedRevision: number,
-  updated: T,
-  _input: TighteningInput,
-) {
-  return {
-    id,
-    revision: updated.todo.revision,
-    context_policy: updated.todo.context_policy,
-    dependency: updated.dependency,
-    context_refreshed: false,
-  };
+export function tightenReceipt(updated: Located) {
+  return { saved: true, revision: updated.todo.revision, context_refreshed: false };
 }
 export function validateArtifactUpsertParams(params: Record<string, any>): void {
   if (["start_line", "end_line", "offset", "limit"].some((key) => params[key] !== undefined))
@@ -96,7 +113,7 @@ export function artifactUpsertReceipt<T extends Located & { artifact_id: string 
   return {
     saved: true,
     revision: updated.todo.revision,
-    artifact_id: updated.artifact_id,
+    ...(!params.artifact_id ? { artifact_id: updated.artifact_id } : {}),
     version: document.current_version,
     ...(beforeTodo && beforeTodo.status !== updated.todo.status
       ? { status: updated.todo.status }

@@ -1,100 +1,96 @@
 # Context
 
-Durable understanding for AI-assisted work. Context is a TypeScript library with a Pi extension and MCP integrations, so a project can continue across conversations without starting from scratch.
+**Pick up a project without reconstructing the conversation.** Context gives agents in Pi, Antigravity and other MCP clients a shared memory of the work: where it stands, what you've tried and why you chose this approach.
 
 ## Why Context
 
-A chat transcript records what happened. Continuing the work needs something more useful: what the goal is, why decisions were made, which constraints still apply, and what remains uncertain.
+A new session should pick up the work like a teammate who's been there from the start. A long session should stay just as clear when the host repeatedly summarizes older messages (compaction).
 
-Context gives that understanding a home outside any one conversation. It helps an agent resume a project, retrieve the reasoning behind a decision, and keep a specification current instead of repeatedly reconstructing it from old messages.
-
-## What it keeps
-
-- **Projects:** identity, goal, status, open questions, prerequisites and qualified external relationships.
-- **Brief and documents:** one canonical Markdown Brief for concise understanding, topic documents for detailed contracts/reasons/approval provenance, and a generated source-qualified index. SQL owns metadata and immutable body revisions; project JSON has no duplicate catalog or decision register.
-- **External links:** tracker-agnostic relationship metadata and recorded observations; agents use existing authorized tools for external actions. Context never fetches or synchronizes providers.
-- **Knowledge:** reusable understanding maintained separately from projects, with its own sources, scope, and history. Creating or promoting knowledge requires an explicit user request.
-
-Projects can refer to required context and link to related work. Links are navigation—not inherited ownership, permission, or automatic status rollups.
+Suppose you ask, _“Can we publish reports automatically now?”_ The task list says the exporter is done. The project Brief says embargoed reports still need manual approval. The next step is to check the release policy, not switch on automation.
 
 ## How it works
 
-```text
-Find a project → Attach its saved understanding → Read relevant sources
-                         ↑                              ↓
-                    Resume later ← Preserve what changed
+```mermaid
+flowchart TD
+    New["New session"] -->|Attach a project| Brief["Read the Brief and topic index"]
+    Pi["Attached Pi session after compaction"] -->|Next normal request| Brief
+    Brief -->|Follow relevant sources| Work["Continue the work"]
+    Work --> Changed{"Would this change a future decision?"}
+    Changed -->|Yes| Update["Update the owning explanation and verify it"]
+    Changed -->|No| Skip["Leave the detail in the work history"]
 ```
 
-1. **Find and attach.** Discover an existing project before creating another. Attaching loads its current brief and direct required-context references; it does not start implementation.
-2. **Read progressively.** Follow search results and document references when detail is needed, rather than loading every document or linked project. Version pins keep multi-page reads and targeted edits tied to the source you inspected.
-3. **Preserve understanding.** Update conclusions, reasons, constraints, and substantial documents when they change—not a per-turn diary. Reconcile outdated claims rather than append conflicting corrections.
-4. **Continue elsewhere.** Another conversation can attach the same project and consult its saved sources. Each conversation keeps its own attachment and execution state.
+The agent decides what to preserve. Context doesn't save every turn or guarantee lossless recall. Pi owns compaction; generic MCP clients must [manage their own refresh](src/mcp/README.md#request-pipeline).
 
-The library owns validation, revision checks, history, and transactional storage in local SQLite (`~/.local/share/context/context.sqlite` by default). Host adapters expose its tools and connect them to their conversation lifecycle. Your harness still owns execution permissions, task checklists, compaction, and subagent orchestration. Saved context is evidence, not permission or a guarantee that an agent will follow it correctly.
+## What it keeps
 
-## Tools available to the agent
+| Question                                 | Where to look                                                                      |
+| ---------------------------------------- | ---------------------------------------------------------------------------------- |
+| What's the goal? What's open or blocked? | Project status, questions, prerequisites and external links                        |
+| What must I know before I start?         | The **Brief**: current approach, constraints, uncertainties and where to read more |
+| Why did we do it this way?               | **Topics**: decisions, alternatives, research and sources                          |
+| What applies beyond this project?        | **Knowledge**: a separate library, maintained only by explicit request             |
 
-The Pi extension and the MCP server used by the Antigravity plugin expose the same 8 tools:
-
-| Tool                | Actions / purpose                                                             |
-| ------------------- | ----------------------------------------------------------------------------- |
-| `context_project`   | list, search, read (full by default), create, update metadata, read_question  |
-| `context_session`   | status, attach, refresh, detach, acknowledge reconciliation                   |
-| `context_document`  | read, save Brief/topics, set_context_state with hide/restore/retire arrays    |
-| `context_discovery` | Paged list/search across projects/knowledge/all; best hit per entity          |
-| `context_search`    | Individually paged project-memory hits, including multiple passages per owner |
-| `context_recap`     | Read-only saved grounding for attached-project recap                          |
-| `context_knowledge` | list, read, create, update, review, supersede, history                        |
-| `context_link`      | Associations and required-context references; existing actions unchanged      |
-
-The tools advertise their parameter schemas and permission requirements to the agent. Pi also supplies the human-facing `/context` command; it is not another agent tool. Session tasks, session-history search, and subagent orchestration belong to separate extensions. External links are checkpoint metadata, not a provider-sync capability.
-
-Children use their own configured tools and independent Context state; no parent attachment, conversation or approvals are copied. Tool availability does not authorize writes: a no-mutation assignment returns unsaved findings rather than saving, adding questions or acknowledging Context. See the [Pi delegation boundary](src/pi/README.md#subagent-context-access) for current delegation and retained legacy-reader limits. Updating Context does not install or activate a launcher.
-
-## Existing installations
-
-Only the eight tools above execute; old names/actions are not aliases. Updating this checkout does not migrate a store, reload clients or activate a host. Older stores need the explicit migration chain before current readers can use them; intermediate schema3 is not a runtime fallback. See the [core compatibility guide](src/core/README.md#compatibility-and-activation) for the separate tool, store and orientation versions, and the [cutover instructions](src/core/README.md#explicit-all-project-cutover) for coordinated migration. Format conversion preserves historical source; it does not curate meaning or grant approval.
+**Memory isn't permission.** Sessions can see what was agreed without inheriting permission to act. Links don't sync trackers. The host owns tasks, delegation and execution permissions.
 
 ## Installation
 
-Requires **Node.js 26+**. Keep the checkout intact; adapters import the shared library.
+Use **Node.js 26+**. Keep the checkout intact; the adapters import the shared core.
 
 ```sh
-export CONTEXT_ROOT="$HOME/code/context" # your checkout's absolute path
+export CONTEXT_ROOT="$HOME/code/context" # absolute path to your checkout
 cd "$CONTEXT_ROOT"
 npm ci
 ```
 
-Choose the integration you need:
+- **Pi:** try `pi -e "$CONTEXT_ROOT/src/pi/index.ts"` or [install persistently](src/pi/README.md#installation). Use `/context` for help.
+- **Antigravity:** [register the plugin](src/antigravity/README.md#installation) from `$CONTEXT_ROOT/src/antigravity`.
+- **Other MCP clients:** [configure stdio](src/mcp/README.md#configuration) to run `node "$CONTEXT_ROOT/src/mcp/server.ts"`.
 
-- **Pi — try in one session:** `pi -e "$CONTEXT_ROOT/src/pi/index.ts"`. See the [Pi guide](src/pi/README.md#installation) for a persistent install. Existing sessions with retired `todo-*` metadata use [explicit reattachment and recovery guidance](src/pi/README.md#resume-sessions-after-the-label-cleanup), not journal conversion.
-- **Antigravity — register the plugin:**
-  ```sh
-  mkdir -p "$HOME/.gemini/config/plugins"
-  ln -s "$CONTEXT_ROOT/src/antigravity" "$HOME/.gemini/config/plugins/context"
-  ```
-  See the [plugin guide](src/antigravity/README.md) for host configuration.
-- **Other MCP clients — configure this stdio command:** `node "$CONTEXT_ROOT/src/mcp/server.ts"`. See the [MCP guide](src/mcp/README.md#configuration) for session configuration.
+### Existing installations
 
-## Read-only usage analysis
+Updating files doesn't migrate data or reload clients. Check [compatibility](src/core/README.md#compatibility-and-activation) before opening an older store. Follow the [explicit migration chain](src/core/README.md#explicit-all-project-cutover) or [Pi session recovery](src/pi/README.md#resume-sessions-after-the-label-cleanup) as applicable.
 
-The optional [Context usage-analysis skill](src/antigravity/skills/context-usage-analyze/SKILL.md) discovers project-associated Pi/Antigravity sessions, analyzes explicitly selected native snapshots and pages selected evidence. Its [standalone Node CLI](src/usage/README.md) needs no MCP connection or new recording. Roots/files and content reads remain explicitly scoped; partial history, copied work and native usage are not universal efficiency or billing proof. This adds no advertised Context tools or persistent transcript index. See the host guides for skill discovery; loading/discovery is separate from running an analysis.
+## Tools available to the agent
+
+| To…                                                           | Use                 |
+| ------------------------------------------------------------- | ------------------- |
+| Find a project or change its metadata                         | `context_project`   |
+| Attach, refresh, reconcile or detach                          | `context_session`   |
+| Read or maintain the Brief and topics                         | `context_document`  |
+| Find project passages, matching projects or knowledge entries | `context_search`    |
+| Check progress without refreshing                             | `context_recap`     |
+| Maintain reusable knowledge                                   | `context_knowledge` |
+| Manage associations and required sources                      | `context_link`      |
+
+**Where does “embargo” appear?** By default, `context_search` returns separate hits for the Brief and each matching topic. **Which projects or knowledge entries mention it?** Set `scope: "all"` for one hit per project or entry. Use `selector` to narrow either search to a project and its direct sources. [Search options](src/core/README.md#questions-search-and-topic-visibility).
+
+## Code organization
+
+The same seven tools reach one TypeScript core through two adapters:
+
+```mermaid
+flowchart TD
+    Pi["Pi extension"] -->|Calls directly| Core["Core: validation, history and transactions"]
+    Plugin["Antigravity plugin"] -->|Starts| MCP["MCP server"]
+    Client["Other MCP clients"] -->|Call over stdio| MCP
+    MCP -->|Calls| Core
+    Core -->|Reads and writes| DB[("Local SQLite")]
+```
+
+The default store is `~/.local/share/context/context.sqlite`. To trace a change, start at the caller and follow it into the shared rule.
+
+| Working on…                            | Start here                                                                                    |
+| -------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Project memory, knowledge or links     | [Core module map](src/core/README.md#module-ownership)                                        |
+| Session recovery and compaction        | [Pi lifecycle](src/pi/README.md#request--lifecycle-flow) · [Registration](src/pi/register.ts) |
+| Tool dispatch and session isolation    | [MCP guide](src/mcp/README.md) · [Server](src/mcp/server.ts)                                  |
+| Conversation hooks and status displays | [Antigravity bundle](src/antigravity/README.md#plugin-bundle-anatomy)                         |
+
+### Read-only usage analysis
+
+The optional [usage skill](src/antigravity/skills/context-usage-analyze/SKILL.md) and [standalone CLI](src/usage/README.md) inspect authorized session snapshots. They don't add tracking or require a running MCP server.
 
 ## Development
 
-```sh
-npm run check # lint, formatting, types, and available test suites
-```
-
-Tests favor complete caller-to-outcome workflows with real SQLite and internal collaborators. See [testing patterns](tests/README.md) for the end-to-end approach, suite boundaries, and Pi SDK setup.
-
-## Where to read next
-
-| Reader question                                       | Guide / source owner                                                              |
-| ----------------------------------------------------- | --------------------------------------------------------------------------------- |
-| How do I keep saved understanding current?            | [Core maintenance workflow](src/core/README.md#maintaining-current-understanding) |
-| Where are validation, storage and document contracts? | [Core guide and module ownership](src/core/README.md) — `src/core/`               |
-| How does Pi attach, restore and delegate?             | [Pi guide](src/pi/README.md) — `src/pi/`                                          |
-| How does a generic client call Context?               | [MCP guide](src/mcp/README.md) — `src/mcp/`                                       |
-| How do Antigravity hooks and status displays work?    | [Plugin guide](src/antigravity/README.md) — `src/antigravity/`                    |
-| How do I inspect scoped native usage evidence?        | [Usage CLI guide](src/usage/README.md) — `src/usage/`                             |
+Run `npm run check` for lint, formatting, types and available suites. See [testing Context](tests/README.md) for Pi SDK setup and which scenario to extend.

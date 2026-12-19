@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Stdio MCP server exposing the 8 host-agnostic Context tools via `@modelcontextprotocol/sdk`.
+ * Stdio MCP server exposing the 7 host-agnostic Context tools via `@modelcontextprotocol/sdk`.
  * Validates raw arguments against advertised schemas (including `_session_id`) before dispatch.
  */
 import { randomUUID } from "node:crypto";
@@ -28,7 +28,7 @@ import {
   type Located,
 } from "../core/projects/storage.ts";
 import { readArtifactLines, readArtifactPage, saveArtifact } from "../core/projects/artifacts.ts";
-import { searchKnowledge as searchProjectMemory } from "../core/projects/project-search.ts";
+
 import { readRecordPage } from "../core/projects/records.ts";
 import { tighten, type TighteningInput } from "../core/projects/tightening.ts";
 import {
@@ -46,12 +46,16 @@ import {
   guidanceFor,
   projectSetupGuidance,
   projectActionFieldGuidance,
-  sessionActionFieldGuidance,
+  projectReceiptGuidance,
+  sessionGuidance,
+  knowledgeGuidance,
+  linkGuidance,
   documentActionFieldGuidance,
+  searchGuidance,
   type GuidanceHost,
 } from "../core/shared/guidance.ts";
 import { dependencyView } from "../core/projects/dependencies.ts";
-import { validateContextInput, contextOperation } from "../core/discovery/discovery.ts";
+import { searchContext } from "../core/discovery/discovery.ts";
 import { validateKnowledgeInput, knowledgeOperation } from "../core/knowledge/library.ts";
 import {
   writeLink,
@@ -64,6 +68,7 @@ import { toolSchemas, validateSchema } from "../core/shared/schemas.ts";
 import {
   artifactUpsertReceipt,
   checkpointReceipt,
+  createReceipt,
   discoveryMetadata,
   projectMetadata,
   tightenReceipt,
@@ -83,16 +88,23 @@ import { mcpRecap, recapFormat } from "./recap.ts";
 const hostKind: GuidanceHost = process.env.CONTEXT_HOST === "antigravity" ? "antigravity" : "mcp";
 const processFallbackSessionId = `mcp-${randomUUID()}`;
 
-function jsonResult(data: unknown, display: unknown = data) {
-  const text = JSON.stringify(display, null, 2);
+function jsonResult(data: unknown) {
+  const encoded = receiptResult(data);
+  const text = encoded.content[0].text;
+  if (text.length > 45000)
+    encoded.content[0].text =
+      text.slice(0, 45000) + "\n[Display truncated; narrow the query or read in bounded pages.]";
+  return encoded;
+}
+
+// Write receipts must remain complete JSON, including unbounded graph effects.
+function receiptResult(data: unknown) {
+  const text = JSON.stringify(data, null, 2);
   return {
     content: [
       {
         type: "text" as const,
-        text:
-          text.length <= 45000
-            ? text
-            : `${text.slice(0, 45000)}\n[Display truncated; narrow the query or read in bounded pages.]`,
+        text,
       },
     ],
     structuredContent:
@@ -157,34 +169,26 @@ function withInternalSessionField(schema: Record<string, unknown>): Record<strin
 const toolDefinitions = Object.entries(toolSchemas).map(([name, schema]) => ({
   name,
   annotations: {
-    readOnlyHint: ["context_discovery", "context_search", "context_recap"].includes(name),
+    readOnlyHint: ["context_search", "context_recap"].includes(name),
     destructiveHint: false,
     openWorldHint: false,
   },
   description: (
     {
-      context_session:
-        "Current host attachment status/attach/refresh/detach/acknowledge. Conclude project bookkeeping for the attached project. no_change means no unsaved understanding remains, including after document saves already made. needs_approval durably records a pending approval question without granting authority. Only attach selects a project; refresh reloads Brief/index. Detach/switch requires reconciliation." +
-        " " +
-        sessionActionFieldGuidance,
-      context_discovery:
-        "Discover independent projects and reusable knowledge without attaching or starting work. list defaults to open projects; include_closed includes completed/canceled projects and superseded knowledge. search is bounded literal substring search; scope_project_id includes only own/direct required sources and linked knowledge, not ordinary neighbor bodies. No attachment.",
-      context_knowledge:
-        "List and read independent knowledge summary/content (up to 12000 characters per content page); list/history limits 1..50. Create or maintain reusable knowledge separately from project checkpoints; never auto-extract, attach, promote or close a project. Mutations need key and actual current-conversation approval_evidence quoting explicit user approval; saved/task-report approvals are not permission. Create fields requires title/summary/scope/explanation. Update scalar fields preserves omissions; explanation_edits are exact unique nonoverlapping original-text replacements. history is read-only.",
-      context_link:
-        "Explicit associations and project required-context references, not ownership or prerequisites. Mutations require key and actual scoped current-conversation approval_evidence. Endpoint/relation identity is immutable; unlink then create to change it, restore inactive identity by ID. list/history are read-only. Reference edits require project expected_revision.",
-      context_project:
-        "Project list/search/read/create/update/read_question; no attachment. " +
-        projectSetupGuidance +
-        " list defaults to open projects; include_done includes done/canceled. search requires query across current titles/goals and all statuses, with optional status/type filters. Case/punctuation-insensitive literal terms must all occur across title/goal; ranks title exact/phrase/all terms, then mixed, then goal-only. No fuzzy matching or document-body search. update owns project metadata only: title, outcome, status, depends_on, questions and external_links. The Brief owns concise understanding; topics own detailed rules, reasons, alternatives and scoped approval provenance. Write those with context_document save, not checkpoint findings or a decision register. Questions save by ID; omit ID to create. Changed outcome requires explicit current-request approval_evidence quoting explicit current-conversation user approval. Saved sign-off never grants execution authority. Current revision and unique retry key required; retry identical key/payload/session after lost response. Exact accepted retries precede stale checks. Meaningful saves start only their not-started project; completion requires transitive prerequisites done. No status rollups/provider calls. external_links use add/update/remove, preserve omissions and require whole/partial coverage for tracking links. Retired findings/evidence/decisions/references/current_state fields are rejected before replay. external_links mutations allow at most 30 links and return external_link_ids for adds. Reference links forbid tracking coverage. Observation is whole-object replacement; null clears. A changed canonical URL clears old observations unless replaced. Metadata and observations never dispatch external tools or change local status from external labels; links grant no external authority. Read defaults full metadata; active excludes inactive material. list/search/read/create never attach. Create requires explicit user intent, title and outcome. Read one saved question as a bounded page (max 12000 characters). record_id and expected_revision are required on every page. Follow exact search/read targets; stale owners require fresh reads. Retired evidence/reference/decision records are not current APIs; read the owning document or immutable source archive." +
-        " " +
-        projectActionFieldGuidance,
-      context_document:
-        "Read Brief/topic/archive documents in character pages (max 12000) or pinned line/hash pages. Continue with expected_version; every line read needs it. Create research/design topics or update an existing Brief/topic. Creation requires title, kind, description, lifecycle, required and body; applies_to must be [] if supplied. EVERY existing update requires current revision and expected_version, including full-body/metadata-only updates. Omitted metadata is preserved; omit kind for Brief or to preserve imported kind. body and body_edits are exclusive; edits use original nonoverlapping line-anchor ranges. Authoring input/edited-result limit is 100000 characters; full-body newline normalization may store 100001. Reads preserve imported bytes without applying the authoring cap. Brief stays current/required; migration source archive is immutable and not authorable. Topics enroll only through explicit refs. Compact save receipt is flat saved/revision/artifact_id/version with optional status, not the body; structured output includes SQL catalog. Inspect catalog/body before uncertain-write retry; never rebase. Authored approval is provenance, not execution authority. Maintain topic visibility with current revision and reason. hide adds hidden topics; restore unhides; retire demotes to non-required reference. Unhiding does not promote lifecycle. Brief/archive cannot be hidden/retired. Refs belong to context_link. Findings/decision/reference edits are retired. No deletion, automatic size/age curation, orientation refresh or execution approval. Save alone does not acknowledge reconciliation." +
-        " " +
-        documentActionFieldGuidance,
-      context_search:
-        "Bounded literal search of project metadata, questions and explicit one-hop Brief/topic sources. No recursive neighbors or old body revisions. Active view respects topic visibility/current lifecycle. Full view includes historical archive bytes, not reconstructed decision records. Hits carry qualified pinned read targets; historical source is not current agreement. Omit selector for the whole project store. Search is case-insensitive literal substring matching with punctuation preserved; view defaults to active.",
+      context_session: sessionGuidance,
+      context_knowledge: knowledgeGuidance("mcp"),
+      context_link: linkGuidance("mcp"),
+      context_project: `Find a project by title or outcome and manage metadata. Use context_search for content. Project list/search/read/create/update/read_question:
+- list defaults to open projects; include_done includes done/canceled. search requires query across all statuses, optional status/type filters. All terms must match across title/goal, ignoring case and punctuation; ranks title exact/phrase/all terms, then mixed, then goal-only. No fuzzy or document-body search.
+- read defaults full; active excludes inactive topics and resolved questions. read includes todo.id/revision and the documents catalog, not bodies. ${projectReceiptGuidance} Read one saved question (max 12000 characters); record_id and expected_revision are required on every page. Follow pinned targets; reread stale sources.
+- create requires title and outcome. update owns metadata only: title, outcome, status, depends_on, questions and external_links. Questions by ID; omit ID for additions (returns question_ids). Changed outcome requires explicit current-request approval_evidence quoting user approval.
+- Update with current revision and unique key. After lost response retry identical key/payload/session. Accepted retries precede stale checks. Retired findings/evidence/decisions/references/current_state are rejected before replay. Retired evidence/reference/decision records: consult the owning document or immutable archive.
+- external_links: add/update/remove (max 30; adds return external_link_ids). Preserve omissions. Tracking links require whole/partial coverage; references forbid coverage. Observation replaces the whole object; null clears. A changed canonical URL clears old observations unless replaced. No provider calls, status sync or rollups; links grant no external authority.
+- Meaningful saves start only their not-started project; completion requires transitive prerequisites done. Saved sign-off never grants execution authority.
+${projectActionFieldGuidance}
+${projectSetupGuidance}`,
+      context_document: documentActionFieldGuidance,
+      context_search: searchGuidance,
       context_recap: `Read-only saved grounding for attached-project recap; no refresh/write/live verification. ${recapFormat}`,
     } as Record<string, string>
   )[name],
@@ -377,14 +381,10 @@ export function createContextMcpServer(options?: { root?: string; host?: Guidanc
                 }
               }
               saveSession({ ...state, acknowledged: true });
-              return jsonResult(params);
+              return receiptResult({ acknowledged: true });
             }
           }
           throw new Error("Invalid session action");
-        }
-        case "context_discovery": {
-          validateContextInput(params);
-          return jsonResult(await contextOperation(root, params));
         }
 
         case "context_knowledge": {
@@ -392,7 +392,7 @@ export function createContextMcpServer(options?: { root?: string; host?: Guidanc
           if (["list", "read", "history"].includes(params.action))
             return jsonResult(await knowledgeOperation(root, params as any));
           const authority = mutationAuthority(state, params);
-          return jsonResult(
+          return receiptResult(
             await knowledgeOperation(root, params as any, {
               ...authority,
               ...(state.selected ? { session_project_id: state.selected } : {}),
@@ -411,7 +411,7 @@ export function createContextMcpServer(options?: { root?: string; host?: Guidanc
             : writeLink(root, { action, ...args } as any, authority);
           if (action.startsWith("reference_"))
             observe(state, await locate(root, params.project_id!));
-          return jsonResult(data);
+          return receiptResult(data);
         }
 
         case "context_project": {
@@ -463,12 +463,7 @@ export function createContextMcpServer(options?: { root?: string; host?: Guidanc
                 undefined,
                 params.depends_on,
               );
-              return jsonResult(created, {
-                saved: true,
-                id: created.todo.id,
-                revision: created.todo.revision,
-                ...(created.todo.depends_on.length ? { dependency: created.dependency } : {}),
-              });
+              return receiptResult(createReceipt(created));
             }
             case "read_question": {
               const { action: _action, ...input } = params;
@@ -499,13 +494,9 @@ export function createContextMcpServer(options?: { root?: string; host?: Guidanc
               );
               state = observe(state, updated);
               if (state.selected === params.id) saveSession({ ...state, acknowledged: true });
-              const receipt = checkpointReceipt(
-                params.id,
-                item.todo,
-                updated,
-                params.changes as Changes,
+              return receiptResult(
+                checkpointReceipt(params.id, item.todo, updated, params.changes as Changes),
               );
-              return jsonResult(receipt.full, receipt.display);
             }
 
             default:
@@ -524,7 +515,7 @@ export function createContextMcpServer(options?: { root?: string; host?: Guidanc
         }
 
         case "context_search":
-          return jsonResult(await searchProjectMemory(root, params as any));
+          return jsonResult(await searchContext(root, params as any));
 
         case "context_document": {
           validateDocumentInput(params);
@@ -540,9 +531,7 @@ export function createContextMcpServer(options?: { root?: string; host?: Guidanc
               const updated = await tighten(root, projectId, expected, input as TighteningInput);
               state = observe(state, updated);
               if (state.selected === projectId) saveSession({ ...state, acknowledged: true });
-              return jsonResult(
-                tightenReceipt(projectId, expected, updated, input as TighteningInput),
-              );
+              return receiptResult(tightenReceipt(updated));
             }
             case "read": {
               const item = await locate(root, params.id);
@@ -575,7 +564,7 @@ export function createContextMcpServer(options?: { root?: string; host?: Guidanc
                 expected_version: params.expected_version,
               });
               observe(state, updated);
-              return jsonResult(updated, artifactUpsertReceipt(params, updated, before));
+              return receiptResult(artifactUpsertReceipt(params, updated, before));
             }
           }
         }

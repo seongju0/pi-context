@@ -139,19 +139,7 @@ export const toolSchemas = {
     },
     ["action"],
   ),
-  context_discovery: obj(
-    {
-      action: enumOf(["list", "search"]),
-      kind: enumOf(["project", "knowledge", "all"]),
-      include_closed: { type: "boolean" },
-      limit: { type: "integer", minimum: 1, maximum: 50 },
-      cursor: str(6000),
-      query: str(),
-      scope_project_id: id,
-      view: enumOf(["active", "full"]),
-    },
-    ["action"],
-  ),
+
   context_knowledge: obj(
     {
       action: enumOf(["list", "read", "create", "update", "review", "supersede", "history"]),
@@ -249,6 +237,8 @@ export const toolSchemas = {
   context_search: obj(
     {
       query: str(),
+      scope: enumOf(["project", "knowledge", "all"]),
+      results: enumOf(["passages", "entities"]),
       selector: str(),
       view: enumOf(["active", "full"]),
       limit: { type: "integer", minimum: 1, maximum: 20 },
@@ -260,6 +250,7 @@ export const toolSchemas = {
   context_document: obj(
     {
       action: enumOf(["read", "save", "set_context_state"]),
+      tool: enumOf(["context_document"]),
       id,
       revision,
       artifact_id: id,

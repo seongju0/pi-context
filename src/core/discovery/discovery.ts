@@ -6,7 +6,11 @@ import { withRead } from "../shared/database.ts";
 import { list, locate } from "../projects/storage.ts";
 import { projectReadView } from "../projects/session.ts";
 import { discoverySummary } from "../projects/search.ts";
-import { collectKnowledgeMatches as collectProjectMemoryMatches } from "../projects/project-search.ts";
+import {
+  collectKnowledgeMatches as collectProjectMemoryMatches,
+  searchKnowledge as searchProjectMemory,
+  type ProjectSearchInput,
+} from "../projects/project-search.ts";
 import { cursorPage, excerpt, validateListOptions } from "../shared/retrieval.ts";
 import {
   listKnowledgeEntries,
@@ -121,6 +125,33 @@ export function validateContextInput(input: unknown): asserts input is ContextIn
     if (input.kind === "knowledge") validateKnowledgeRead(input);
   }
 }
+type SearchInput = ProjectSearchInput & {
+  scope?: "project" | "knowledge" | "all";
+  results?: "passages" | "entities";
+};
+
+/** Never infer scope from attachment. Query-only calls retain project passage cursors. */
+export async function searchContext(root: string, input: SearchInput, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const { scope, results, selector, query, view, limit, cursor } = input;
+  const mode = results ?? (scope === "all" || scope === "knowledge" ? "entities" : "passages");
+  if (mode === "passages") {
+    if (scope !== undefined && scope !== "project")
+      throw new Error("Passages require project scope; use results: entities for knowledge or all");
+    return searchProjectMemory(root, input, signal);
+  }
+  const owner = selector === undefined ? undefined : await locate(root, selector);
+  return contextOperation(root, {
+    action: "search",
+    kind: scope ?? "all",
+    scope_project_id: owner?.todo.id,
+    query,
+    view,
+    limit,
+    cursor,
+  });
+}
+
 /** Domain discovery never attaches, starts, refreshes or observes project session bookkeeping. */
 export async function contextOperation(root: string, input: unknown) {
   validateContextInput(input);

@@ -151,23 +151,3 @@ export const renderTodoResult: NonNullable<ToolDefinition["renderResult"]> = (
     return statusCard(theme, "Project (durable)", [theme.fg("muted", "Context refreshed")]);
   return fallback();
 };
-
-export const renderCheckpointResult: NonNullable<ToolDefinition["renderResult"]> = (
-  result,
-  options,
-  theme,
-  context,
-) => {
-  if (
-    record(result.details) &&
-    isRow(result.details.todo) &&
-    !result.isError &&
-    !options.isPartial
-  ) {
-    const row = result.details.todo;
-    return statusCard(theme, "Project (durable) · Saved", [
-      statusText(theme, "success", `r${row.revision} · ${row.title}`, "✓"),
-    ]);
-  }
-  return renderTodoResult(result, options, theme, context);
-};

@@ -1,6 +1,6 @@
 # Pi Adapter (`src/pi/`)
 
-In-process Pi extension registering the 8 Context tools, `/context` command, prompt-cache-stable brief anchoring, compaction preservation, and scoped subagent artifact reader. Session tasks (`task` / `/task`) are decoupled.
+In-process Pi extension registering the 7 Context tools, `/context` command, prompt-cache-stable brief anchoring, compaction preservation, and scoped subagent artifact reader. Session tasks (`task` / `/task`) are decoupled.
 
 ## Installation
 
@@ -22,7 +22,7 @@ The two persistent links are alternatives, not sequential steps. Inspect any exi
 
 ## Optional usage-analysis skill
 
-The portable [context-usage-analyze skill](../antigravity/skills/context-usage-analyze/SKILL.md) is separate from the extension's 8 tools. To expose it in a new Pi session without a persistent install, use:
+The portable [context-usage-analyze skill](../antigravity/skills/context-usage-analyze/SKILL.md) is separate from the extension's 7 tools. To expose it in a new Pi session without a persistent install, use:
 
 ```sh
 pi -e "$CONTEXT_ROOT/src/pi/index.ts" \
@@ -33,45 +33,38 @@ Keep the checkout intact; the skill resolves its [read-only CLI](../usage/README
 
 ## How Pi Integrates This Extension
 
-```text
-Pi Startup / Discovery
-  ~/.pi/agent/extensions/context/
-    ├─ package.json ("pi.extensions": ["./src/pi/index.ts"])
-    └─ or direct symlink to src/pi/ (index.ts + delegation.ts + reader.ts)
-          │
-          ▼
-  Pi calls default export: contextExtension(pi: ExtensionAPI)
-    ├─ pi.registerTool(...)       8 tools (context*, context_project*, context_knowledge, context_link)
-    ├─ pi.registerCommand(...)    /context chat-first command
-    ├─ pi.on(...)                 11 lifecycle hooks (session, context projection, turn_end, compaction)
-    └─ ctx.ui.*                   statusline footer ("todo"), confirm/select dialogs, notifications
-```
+Pi loads [index.ts](index.ts) from the package or a direct adapter link. [register.ts](register.ts) connects the seven tools, `/context`, lifecycle hooks, footer and confirmation dialogs.
 
-- **State ownership:** Attachment (`context-selection-v1`), anchors (`context-anchor-v1`), compaction markers (`context-compaction-v1`), and preservation receipts (`context-preservation-receipt-v1`) are appended to Pi's own session journal via `pi.appendEntry()`. Briefs (`context-brief-v1`), notices, and preservation requests use current `context-*` custom-message labels. Project data lives in SQLite (`context.sqlite`).
-- **Compaction boundary:** Pi remains the compaction owner. Context only appends preservation focus to `event.preparation` in `session_before_compact` and reloads the brief on the next normal request after `session_compact`.
-- **Subagent integration:** With the matching full-tool launcher, ordinary children discover this full extension through normal global/target-worktree resources, not a copied parent closure or attachment. Legacy saved children still load their fixed reader wrapper instead; see [access boundaries](#subagent-context-access). Updating this adapter alone does not install or activate the new launcher.
+| Owner         | What survives a restart                                                                                                                                 |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SQLite        | Project memory shared across sessions                                                                                                                   |
+| Pi journal    | Selection, placement anchors, compaction markers and preservation receipts via `pi.appendEntry()`; Briefs, notices and requests as `context-*` messages |
+| Child session | Its own [selection and access](#subagent-context-access), never a copied parent attachment                                                              |
 
-External relationships use the same checkpoint `external_links` metadata contract as MCP; see [external project links](../core/README.md#external-project-links). The provider executor and `/context sync` are retired (sync reports an explicit diagnostic, never selects a project). Existing authorized tools and host/agent policy own external reads/writes and confirmations, not Context. API4 refreshes marked API3 and older API briefs that use the current session labels; it does not restore retired `todo-*` metadata.
+[External links](../core/README.md#external-project-links) are metadata. Use separately authorized tools for provider actions. The retired `/context sync` only reports a diagnostic.
 
 ## Readable briefs and saved-boundary compatibility
 
-Context keeps the complete JSON brief in Pi's journal for recovery, including its saved guidance/reconciliation prefix, source watch and load identity. New attached and detached boundaries use `context_model:3` and `project_tool_api:4`, retaining `anchor_version:2`. Attached briefs carry `details.brief_format: "markdown-v2"`. At the ordinary request-time `context` hook, the adapter derives a Markdown clone from that saved snapshot and passes it to the existing anchored projection. The shared renderer lives in `core/projects/brief.ts`; it has no Pi SDK, storage or mutable session dependencies.
+| Stage   | Representation                                                                                                                                                                                        |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Save    | Complete JSON with guidance, watch, load identity and reconciliation state. Current markers: `context_model:3`, `project_tool_api:6`, `anchor_version:2`.                                             |
+| Send    | The `context` hook projects a [Markdown](../core/projects/brief.ts) copy of an attached `markdown-v2` snapshot at its anchor. The journal stays intact.                                               |
+| Restore | Reuse compatible boundaries. For current labels with older API markers, `markdown-v1` or missing format, retain selection and refresh on the next supported load. Never convert old entries in place. |
+| Recap   | Complete Markdown and full structured values with bounded active-branch excerpts. No refresh.                                                                                                         |
 
-The agent-facing view includes one exact Brief body, one generated index, direct-source Brief grounding and exact pinned document read targets. Detailed rules and scoped approval provenance belong to topic documents, not a live decision register. Topic/archive bodies are never injected merely to count or list them. It is not a semantic summary or a second canonical store. Native attach/resume tool receipts remain unchanged. Native `context_recap` returns complete Markdown text with unchanged full `details` / `structuredContent`, retaining Pi's bounded active-branch evidence and read-only behavior.
+[Orientation](../core/README.md#what-a-project-read-or-attachment-loads) includes the Brief, index, direct grounding and pinned read targets, not topic or archive bodies.
 
-Old `markdown-v1` and unmarked boundaries remain historical native data: no converter, throw or reinterpretation by the new renderer. They are not reusable Project5 grounding. Restore preserves selection and normal request/anchor rules, marks refresh pending, and appends a current boundary at the next supported normal load. New attached/detached boundaries restore without a spurious refresh; task lifecycle and native compaction remain independent.
-
-The footer's brief estimate uses Pi's SDK estimator on the projected loaded text, including its saved guidance/reconciliation prefix. It excludes supplemental notices, tool history and artifact reads. Native compaction still serializes canonical messages and can therefore see saved JSON; native session-usage/threshold accounting is separate from the brief footer. Other extensions may transform requests afterward. This change does not replace native compaction, strengthen preservation scheduling or establish token/accuracy savings.
+The footer estimates projected text including guidance, not notices, tools or later reads. Pi's compactor can see saved JSON. Its thresholds and actual provider input are separate; other extensions can transform requests.
 
 ## Resume sessions after the label cleanup
 
-Context reads and writes only its current `context-*` session labels. It does not recognize old `todo-*` attachment, brief, anchor, notice, or preservation metadata. There are no legacy readers, journal converters, automatic backfills, or legacy-session blockers. Existing history stays intact; current operations append fresh entries normally.
+Only `context-*` journal labels restore state. An old `todo-*` session starts detached; its history may still appear in the conversation.
 
-After loading this version, an old-label-only session starts detached. Reattach the existing project with `context_session attach`, or `/context attach <project-id>`. This loads current project understanding and appends a new selection, brief, and anchor. Subsequent reopen restores those current entries. Do not create a replacement project or edit journal files.
+1. Use Node 26+. `/reload` can refresh code, not upgrade Node. Restart older clients under a supported runtime.
+2. Reattach the existing project with `/context attach <project-id>` or `context_session attach`. This appends a new selection, Brief and anchor. Don't recreate the project or edit the journal.
+3. Check for missing decisions or approvals. Old placement, notice deduplication, pending reconciliation and preservation receipts don't carry over. A fresh session is optional.
 
-The trade-off is an explicit reset of extension-owned state: old attachment/brief placement, warning deduplication, pending compaction reconciliation, and preservation request/receipt linkage do not carry over. Old notices and briefs remain historical transcript content and may still reach the model; the extension does not rewrite or filter them by their retired labels. A fresh session attached to the same project is an optional cleaner boundary, not a migration requirement. Recovery guidance helps the agent reason about that history but does not guarantee semantic reconciliation or recover missing facts/approvals.
-
-On Node 26+, normal `/reload` can load updated extension code because no journal file is being replaced externally. It does not upgrade an older running Node process; restart that client under a supported runtime. SQLite's separate `application="pi-todo"` identity is unchanged here. A prompt cannot repair a database identity mismatch or authorize storage maintenance.
+No conversion or backfill occurs. SQLite's `application="pi-todo"` marker is separate; a prompt can't repair a store mismatch or authorize migration.
 
 ### Recovery prompt for an ongoing session
 
@@ -85,35 +78,47 @@ After loading the updated extension, supply the known project ID if available an
 
 ## Human commands
 
-`/context` reports attachment/help. `attach <selector>`, `refresh`, `recap`, `preserve`, `document-state` and `detach` retain explicit human control. Bare `attach` reports usage. `status` is read-only attachment information; `set-status [status]` changes local progress with existing terminal confirmation/completion rules. Removed `resume/checkpoint/tighten/leave` words and space-prefixed forms report replacement instructions, never project-selector fallback or executable aliases.
+| `/context` command                       | Effect                                                             |
+| ---------------------------------------- | ------------------------------------------------------------------ |
+| No arguments or `status`                 | Help or read-only attachment details                               |
+| `attach <selector>`, `refresh`, `detach` | Select, reload or leave the project. Bare `attach` prints usage.   |
+| `recap`, `preserve`, `document-state`    | Request a status summary, preservation or topic maintenance        |
+| `set-status [status]`                    | Change local progress subject to confirmation and completion rules |
 
-Document saves do not complete all reconciliation; truthful explicit acknowledgement does. Successful native compaction reloads current saved orientation on the next normal request; relevant topic bodies still require current pinned reads. Reopen preserves session marker/receipt identity without duplicate preservation requests. This is best effort, not a semantic detector or a forced acknowledgement turn.
+Retired `resume`, `checkpoint`, `tighten` and `leave` forms print guidance. They aren't aliases or project selectors.
 
 ## Request & Lifecycle Flow
 
 ```mermaid
 sequenceDiagram
-  participant Pi as Pi Runtime
-  participant Reg as register.ts
-  participant Ctx as context.ts / compaction.ts
-  participant Core as src/core/
-
-  Pi->>Reg: session_start / session_tree
-  Reg->>Core: restore selection + watch revisions
-  Pi->>Reg: context (before each model call)
-  Reg->>Core: check watched revisions for external drift
-  Note over Reg: derive marked Markdown view from saved JSON
-  Reg->>Ctx: projectContext() (pin brief + notes at first-delivery anchors)
-  Ctx-->>Pi: projected messages (prompt-cache stable)
-  Pi->>Reg: tool call (context*, context_project*)
-  Reg->>Core: validate → confirm (ctx.ui) → SQLite transaction → receipt
-  Pi->>Reg: turn_end (preservation threshold reached, auto-compact enabled)
-  Reg-->>Pi: one-shot preservation request (continue: true)
-  Pi->>Reg: session_before_compact / session_compact
-  Reg->>Ctx: addCompactionFocus() + mark reconciliation pending
+    participant Pi as Pi runtime
+    participant Ext as Context extension
+    participant Core as Shared core
+    Pi->>Ext: Start or change branch
+    Note over Ext: Restore selection and anchors from the Pi journal
+    loop Normal requests while attached
+        Pi->>Ext: Prepare model input
+        opt First load, refresh or successful compaction
+            Ext->>Core: Load current Brief and index
+        end
+        Ext->>Core: Check watched revisions for drift
+        Ext-->>Pi: Return anchored Brief and notices
+    end
+    opt Eligible turn near auto-compaction
+        Ext-->>Pi: Request one preservation turn
+    end
+    Pi->>Ext: Prepare compaction
+    Ext-->>Pi: Add focus to summary inputs
+    alt Compaction succeeds
+        Pi->>Ext: Mark next normal request for fresh orientation
+    else Compaction fails
+        Pi->>Ext: Retain existing orientation
+    end
 ```
 
-Preservation is best effort, not a guaranteed pre-compaction checkpoint. With automatic compaction enabled, the trigger is the earlier of 90% of the model window or a safety margin before Pi's configured compaction boundary. If usage has already reached that boundary, Context does not force another turn: native compaction takes priority. The precise threshold calculation lives in `register.ts`.
+**Pi decides when to compact.** [register.ts](register.ts) requests preservation once per eligible cycle, at the earlier of 90% of the window or a safety margin before the configured boundary. At the boundary, compaction takes priority. Reopening retains request and receipt identity.
+
+After each successful compaction, compare the summary with fresh project memory and reopen relevant topics. A save alone doesn't clear pending [reconciliation](../core/README.md#reconciliation-and-compaction). This is best effort, not a guarantee of recall.
 
 ## Native project-header snapshots
 
@@ -193,7 +198,7 @@ Parent (Pi)                               Child Subagent (isolated Pi RPC)
 | Module            | Responsibility                                                                                               |
 | ----------------- | ------------------------------------------------------------------------------------------------------------ |
 | `index.ts`        | Public Pi extension entry point                                                                              |
-| `register.ts`     | Tool registrations (8 tools), `/context` command, Pi lifecycle hooks, `ctx.ui` confirmations & status footer |
+| `register.ts`     | Tool registrations (7 tools), `/context` command, Pi lifecycle hooks, `ctx.ui` confirmations & status footer |
 | `context.ts`      | Anchor-based message projection (`projectContext`, `hasMissingAnchor`, pre-boundary thinking stripping)      |
 | `compaction.ts`   | Compaction summary focus injection, preservation request/receipt cycle tracking, pending reconciliation      |
 | `recap.ts`        | Combines `core/projects/session.ts`'s `orientationBundle` with Pi active-branch excerpts (`journal.ts`)      |

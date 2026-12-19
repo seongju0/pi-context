@@ -19,7 +19,6 @@ process.env.CONTEXT_STORE_PATH = store;
 
 const expectedTools = [
   "context_session",
-  "context_discovery",
   "context_project",
   "context_document",
   "context_search",
@@ -79,12 +78,14 @@ try {
   assert.equal(await realpath(loadedFromAdapter.extensions[0].path), expectedEntry);
   const extension = loadedFromAdapter.extensions[0];
   assert.deepEqual([...extension.tools.keys()].sort(), expectedTools);
-  const { projectSetupGuidance } = await import("../../src/core/shared/guidance.ts");
+  const { projectSetupGuidance, projectReceiptGuidance } =
+    await import("../../src/core/shared/guidance.ts");
   const projectTool = extension.tools.get("context_project").definition;
   assert.ok(
-    projectTool.description.includes(projectSetupGuidance),
+    projectTool.promptGuidelines.includes(projectSetupGuidance),
     "setup guidance is exposed before attachment",
   );
+  assert.ok(projectTool.description.includes(projectReceiptGuidance));
   for (const [name, reminders] of [
     [
       "context_project",
@@ -107,9 +108,10 @@ try {
       "context_document",
       [
         "read uses id/artifact_id",
+        "Never mix with offset/limit",
         "save requires id AND revision even on creation",
         "existing updates also require artifact_id/current expected_version",
-        "saved/revision/artifact_id/version",
+        "saved/revision/version",
         "revision is the owner revision for a next save",
         "version is an opaque document pin",
         "does not clear reconciliation",
@@ -119,7 +121,33 @@ try {
     const description = extension.tools.get(name).definition.description;
     for (const reminder of reminders) assert.ok(description.includes(reminder), reminder);
   }
-  assert.equal(projectTool.promptSnippet, projectSetupGuidance);
+  const definitions = [...extension.tools.values()].map(({ definition }) => definition);
+  for (const tool of definitions) assert.ok(tool.promptSnippet?.trim(), tool.name);
+  const { executeCodemode } = await import(
+    pathToFileURL(join(packageRoot, "dist/extensions/codemode/execute.js"))
+  );
+  const discovery = await executeCodemode(
+    "context-discovery",
+    {
+      code: `
+      const search = await describeTool("context_search");
+      return {
+        candidates: (await searchTools("search passages", { limit: 3 })).map(t => t.name),
+        modes: search.includes("passages") && search.includes("entities"),
+        setup: (await describeTool("context_project")).includes("Create only with explicit user intent"),
+        receipt: (await describeTool("context_document")).includes("saved/revision/version"),
+      };`,
+    },
+    undefined,
+    undefined,
+    { tools: definitions, sessionManager: { getBranch: () => [] } },
+    {
+      getToolGuidelines: () => new Map(definitions.map((t) => [t.name, t.promptGuidelines ?? []])),
+    },
+  );
+  const { candidates, ...contracts } = JSON.parse(discovery.content.at(-1).text);
+  assert.ok(candidates.includes("context_search"));
+  assert.deepEqual(contracts, { modes: true, setup: true, receipt: true });
   assert.deepEqual([...extension.commands.keys()].sort(), ["context"]);
   assert.equal(extension.tools.has("task"), false, "session tasks must be decoupled from context");
   assert.equal(
@@ -127,12 +155,7 @@ try {
     false,
     "/task command must be decoupled from context",
   );
-  for (const name of [
-    "context_session",
-    "context_discovery",
-    "context_knowledge",
-    "context_link",
-  ]) {
+  for (const name of ["context_session", "context_search", "context_knowledge", "context_link"]) {
     const schema = extension.tools.get(name).definition.parameters;
     assert.equal(schema.type, "object");
     const check = (value) => {
@@ -199,18 +222,26 @@ try {
   const consentSaved = await invoke("context_project", { action: "update", ...consentInput });
   assert.equal(JSON.stringify(consentInput), originalInput);
   assert.equal(confirmations, 1);
-  assert.deepEqual(consentSaved.structuredContent.todo.outcome_approval, {
+  const consentRead = await invoke("context_project", {
+    action: "read",
+    selector: consentOwner.todo.id,
+  });
+  assert.deepEqual(consentRead.structuredContent.todo.outcome_approval, {
     source: "native_confirmation",
     session_id: manager.getSessionId(),
     recorded_at_revision: 2,
   });
-  assert.equal(consentSaved.structuredContent.evidence_ids, undefined);
+  assert.deepEqual(consentSaved.structuredContent, {
+    saved: true,
+    revision: 2,
+    status: "in_progress",
+  });
   const replay = await invoke("context_project", {
     action: "update",
     ...consentInput,
     revision: 999,
   });
-  assert.deepEqual(replay.structuredContent.todo, consentSaved.structuredContent.todo);
+  assert.deepEqual(replay.structuredContent, { saved: true, revision: 2 });
   assert.equal(confirmations, 1);
   for (const input of [
     { ...consentInput, key: "stale", changes: { outcome: "Stale goal" } },
@@ -222,7 +253,7 @@ try {
       /Stale|retired|different content/i,
     );
   assert.equal(confirmations, 1, "stale/retired/same-key mismatch must not prompt");
-  const unrelated = await invoke("context_project", {
+  await invoke("context_project", {
     action: "update",
     id: consentOwner.todo.id,
     revision: 2,
@@ -235,8 +266,9 @@ try {
     },
   });
   assert.deepEqual(
-    unrelated.structuredContent.todo.outcome_approval,
-    consentSaved.structuredContent.todo.outcome_approval,
+    (await invoke("context_project", { action: "read", selector: consentOwner.todo.id }))
+      .structuredContent.todo.outcome_approval,
+    consentRead.structuredContent.todo.outcome_approval,
   );
   // Project read defaults full; explicit active excludes resolved questions.
   const getArgs = { action: "read", selector: consentOwner.todo.id };
@@ -253,13 +285,13 @@ try {
     activeGet.structuredContent.todo.open_questions,
     defaultGet.structuredContent.todo.open_questions.slice(0, 1),
   );
-  const brief = unrelated.structuredContent.documents.find((d) => d.role === "brief");
+  const brief = defaultGet.structuredContent.documents.find((d) => d.role === "brief");
   await assert.rejects(
     invoke("context_document", {
       action: "save",
       id: consentOwner.todo.id,
       revision: 3,
-      artifact_id: brief.id,
+      artifact_id: brief.artifact_id,
       body: "Missing strict pin",
     }),
     /expected_version/,
@@ -268,17 +300,28 @@ try {
     action: "save",
     id: consentOwner.todo.id,
     revision: 3,
-    artifact_id: brief.id,
-    expected_version: brief.current_version,
+    artifact_id: brief.artifact_id,
+    expected_version: brief.version,
     body: "Native Brief partial edit",
   });
   assert.deepEqual(JSON.parse(briefSave.content[0].text), {
     saved: true,
     revision: 4,
-    artifact_id: brief.id,
-    version: briefSave.structuredContent.documents.find((d) => d.id === brief.id).current_version,
+    version: briefSave.structuredContent.version,
   });
-  assert.equal(briefSave.structuredContent.todo.artifacts, undefined);
+  const receipt = briefSave.structuredContent;
+  assert.equal(receipt.todo, undefined);
+  assert.equal(receipt.saved, true);
+  assert.equal(receipt.revision, 4);
+  const readBrief = defaultGet.structuredContent.documents.find((d) => d.role === "brief").read;
+  await assert.rejects(invoke("context_document", readBrief), /changed/);
+  const verified = await invoke("context_document", {
+    ...readBrief,
+    artifact_id: brief.artifact_id,
+    expected_version: receipt.version,
+  });
+  assert.equal(verified.structuredContent.body.trim(), "Native Brief partial edit");
+  assert.equal(verified.structuredContent.version, receipt.version);
   const capOwner = await create(store, "project", "Question capacity", "Replay must skip preview");
   let capped = await invoke("context_project", {
     action: "update",
@@ -294,11 +337,15 @@ try {
     changes: { questions: [{ text: "Last question" }] },
   };
   capped = await invoke("context_project", { action: "update", ...capInput });
-  assert.equal(capped.structuredContent.todo.open_questions.length, 80);
+  assert.equal(
+    (await invoke("context_project", { action: "read", selector: capOwner.todo.id }))
+      .structuredContent.todo.open_questions.length,
+    80,
+  );
   assert.deepEqual(
     (await invoke("context_project", { action: "update", ...capInput, revision: 100 }))
-      .structuredContent.todo,
-    capped.structuredContent.todo,
+      .structuredContent,
+    capped.structuredContent,
   );
   assert.equal(confirmations, 1);
   console.log(
@@ -460,7 +507,7 @@ try {
   });
   const rendered = delivered.messages.find((m) => m.customType === "context-brief-v1");
   assert.equal(rendered.details.context_model, 3);
-  assert.equal(rendered.details.project_tool_api, 4);
+  assert.equal(rendered.details.project_tool_api, 6);
   assert.equal(rendered.details.brief_format, "markdown-v2");
   assert.ok(rendered.content.length > 45000);
   assert.ok(rendered.content.includes(exactBody));
@@ -493,6 +540,21 @@ try {
   assert.equal(
     restored.messages.find((m) => m.customType === "context-brief-v1").details.load_id,
     rendered.details.load_id,
+  );
+  // The catalog changed without a storage or orientation format change.
+  journal.appendCustomMessageEntry("context-brief-v1", rendered.content, false, {
+    ...rendered.details,
+    project_tool_api: 5,
+  });
+  const beforeUpgrade = countBoundaries();
+  await emitBoundary("session_start");
+  const upgraded = await emitBoundary("context", {
+    messages: journal.buildSessionContext().messages,
+  });
+  assert.equal(countBoundaries(), beforeUpgrade + 1);
+  assert.equal(
+    upgraded.messages.find((m) => m.customType === "context-brief-v1").details.project_tool_api,
+    6,
   );
   // Old marked/unmarked envelopes stay historical bytes, never Project5 parser input.
   for (const format of ["markdown-v1", undefined]) {
@@ -585,6 +647,9 @@ try {
   );
   assert.match(reconciled.content, /Compaction reconciliation pending/);
   for (const text of [request.content, reconciled.content]) {
+    assert.match(text, /Remember what changes decisions/);
+    assert.match(text, /before it knows what to look for/);
+    assert.match(text, /Compare scope and dates before merging/);
     assert.match(text, /If your assignment forbids Context mutation/);
     assert.match(text, /return unsaved findings to the parent/);
     assert.match(text, /needs_approval, which writes a question/);
@@ -611,8 +676,12 @@ try {
     expected_version: currentBrief.version,
     body: exactBody + "\nReopened direction remains a draft, not sign-off.\n",
   });
-  assert.equal(documentSave.structuredContent.todo.revision, currentOwner.todo.revision + 1);
-  assert.equal(documentSave.structuredContent.todo.last_checkpoint, undefined);
+  assert.equal(documentSave.structuredContent.revision, currentOwner.todo.revision + 1);
+  assert.equal(
+    (await boundaryTool("context_project", { action: "read", selector: journeyOwner.todo.id }))
+      .structuredContent.todo.last_checkpoint,
+    undefined,
+  );
   assert.deepEqual(journal.getBranch().slice(0, beforeDocumentSave.length), beforeDocumentSave);
   const beforeWrongOwnerAck = structuredClone(journal.getBranch());
   await assert.rejects(
@@ -636,12 +705,14 @@ try {
   );
   // A document save is sufficient durable writing; conclude reconciliation
   // truthfully with no_change rather than inventing an empty checkpoint.
-  await boundaryTool("context_session", {
+  const ack = await boundaryTool("context_session", {
     action: "acknowledge",
     id: journeyOwner.todo.id,
     reason: "no_change",
     explanation: "Consequential direction and draft limits were saved in the owning Brief.",
   });
+  assert.deepEqual(JSON.parse(ack.content[0].text), { acknowledged: true });
+  assert.deepEqual(ack.structuredContent, { acknowledged: true });
   assert.equal(
     journal.getBranch().findLast((entry) => entry.customType === "context-ack-v1").data.reason,
     "no_change",
@@ -657,7 +728,7 @@ try {
       selector: journeyOwner.todo.id,
     })
   ).structuredContent.todo;
-  assert.equal(afterAcknowledgement.revision, documentSave.structuredContent.todo.revision);
+  assert.equal(afterAcknowledgement.revision, documentSave.structuredContent.revision);
   assert.equal(afterAcknowledgement.last_checkpoint, undefined);
   // The detached boundary is also model3 and reusable after restore.
   await boundaryTool("context_session", {
@@ -672,7 +743,7 @@ try {
   });
   const detachNote = detached.messages.find((m) => m.customType === "context-detached-v1");
   assert.equal(detachNote.details.context_model, 3);
-  assert.equal(detachNote.details.project_tool_api, 4);
+  assert.equal(detachNote.details.project_tool_api, 6);
   const detachCount = journal
     .getBranch()
     .filter((e) => e.customType === "context-detached-v1").length;

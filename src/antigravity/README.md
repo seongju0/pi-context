@@ -21,27 +21,13 @@ Choose one registration method and inspect existing configuration rather than re
 
 ## How Antigravity Integrates This Plugin
 
-Antigravity (Desktop 2.0, CLI `agy`, and IDE) discovers plugins declaratively from `~/.gemini/config/plugins/<name>/` or `plugins.json` and mounts each component into the agent loop without loading in-process JS:
+Desktop, CLI and IDE discover the bundle through the plugin directory or `plugins.json`. Antigravity launches the MCP server and hooks as separate processes.
 
-```text
-Antigravity Host (Desktop / CLI / IDE)
-  ├── plugin.json                      → enables plugin & allocates PLUGIN_ROOT + PLUGIN_DATA
-  ├── rules/AGENTS.md                  → merged into always-on system rules (memory contract)
-  ├── skills/*/SKILL.md                → registered for progressive disclosure (on-demand workflows)
-  ├── mcp_config.json                  → spawns ./bin/start-mcp.sh (stdio MCP server, lazy tools via call_mcp_tool)
-  ├── hooks.json                       → spawns ./bin/run-node.sh ./hooks/*.ts on lifecycle events (JSON stdin/stdout)
-  ├── bin/statusline.sh                → optional Antigravity CLI statusLine script (stacked below default bar)
-  └── sidecars/context-status/         → Antigravity 2.0 Desktop Auxiliary Pane UI showing attached Context status
-```
+- **Route calls:** `call_mcp_tool` exposes the `context_context` server lazily. For Context calls, `PreToolUse` sets `Arguments._session_id` to the conversation ID. Chats in one workspace stay separate.
+- **Share state:** Hooks and MCP use `$PLUGIN_DATA/sessions/<conversationId>.json`. The status displays read cached `selected_meta` without opening SQLite.
+- **Detect drift:** `PreInvocation` checks watched revisions. A change produces a persistent notice, deduplicated by `last_drift_key`. It doesn't replace the loaded Brief.
 
-| Harness Touchpoint           | Mechanism                                                                                                                                                                                                                                                                 |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Tool routing**             | Antigravity exposes plugin MCP tools lazily through `call_mcp_tool({ ServerName: "context_context", ToolName, Arguments })`.                                                                                                                                              |
-| **Per-conversation binding** | `PreToolUse` matches `call_mcp_tool\|mcp_tool`, checks `ServerName` contains `"context"`, and returns `overwrite: { Arguments: { ...args, _session_id: conversationId } }` so parallel chats in the same workspace stay isolated.                                         |
-| **Brief & drift delivery**   | `attach`/`refresh` returns the brief directly in tool output; `PreInvocation` checks watched SQLite revisions and returns `injectSteps: [{ systemMessage: { systemMessage } }]` when external changes occur (persisted in trajectory, deduplicated via `last_drift_key`). |
-| **Shared plugin state**      | Both the MCP server and hook subprocesses receive the same `PLUGIN_DATA` env var and share `$PLUGIN_DATA/sessions/<conversationId>.json` (caching `selected_meta` for instant, zero-SQLite UI reads).                                                                     |
-| **Status indicators (UI)**   | **CLI (`agy`)**: configure `statusLine` to run `./bin/statusline.sh` with `stack_with_default: true` (renders only when a project is attached). **Desktop 2.0**: bundled `sidecars/context-status` renders a live Auxiliary Pane card (`SIDECAR_UI_ENTRYPOINT_AUX_PANE`). |
-| **Harness-owned concerns**   | Task checklists (`update_steps`), tool approval prompts (`permissions`), compaction, and subagent orchestration remain Antigravity-owned.                                                                                                                                 |
+Antigravity owns checklists, permission prompts, compaction and delegation.
 
 ## Plugin Bundle Anatomy
 
@@ -57,15 +43,15 @@ Tool dispatch and session persistence live outside the bundle in [`src/mcp/`](..
 
 ## Read-only usage analysis
 
-The plugin's `skills/` directory also contains [context-usage-analyze](skills/context-usage-analyze/SKILL.md), a portable workflow shared with Pi. Its [standalone Node CLI](../usage/README.md) reads explicitly authorized existing source snapshots; it adds no MCP tool, hook, recording or persistent index. AGY discovery takes separate registry and transcript roots and honors the exact saved `transcript_path`, including compact exports, without probing a sibling full transcript. Current bindings, original operation evidence and host-truncation gaps remain distinct.
+The [usage skill](skills/context-usage-analyze/SKILL.md) resolves the [read-only CLI](../usage/README.md) from its physical directory. Authorize the registry and transcript roots separately. Only the exact bound `transcript_path` is read, never a sibling full transcript.
 
-The intact plugin checkout supplies the helper at `../../../usage/cli.ts` relative to the **physical** skill directory. Plugin skill discovery is not proof of automatic model activation; loading the skill neither starts an analysis nor grants broader transcript/content access. Existing host/plugin reload is a separate user-controlled operation.
+Skill discovery doesn't run analysis, grant access or add tracking. Current bindings aren't proof of past use.
 
 ## Brief/index ownership
 
-MCP supplies the [shared Brief/index orientation](../core/README.md#what-a-project-read-or-attachment-loads): one exact Markdown Brief body, a document index and one-hop direct-source Brief grounding. Detailed rules, reasons and scoped approval provenance live in owning topics, not a live decision register. [Core document contracts](../core/README.md#how-to-author-and-read-back-documents) own strict update pins, unchanged omitted metadata, immutable archive source and the 100000-character authoring cap. Shared Markdown and structured values remain complete, subject to host offloading limits.
+Attach and refresh return [the Brief, index and direct grounding](../core/README.md#what-a-project-read-or-attachment-loads). Open [pinned topics](../core/README.md#how-to-author-and-read-back-documents) for details. The host can offload results. Brief size estimates don't measure billing or attention.
 
-The CLI statusline and Desktop sidecar read cached session metadata. Brief size is a character-based estimate, not billing or evidence of model attention. Installing this checkout does not migrate a store or activate a host: writer coordination, explicit migration, reconnect and fresh orientation need separate authority. Follow the [compatibility and activation guide](../core/README.md#compatibility-and-activation); format conversion does not curate meaning, preserve identical initial exposure or grant approval.
+[Store migration, host activation and refresh](../core/README.md#compatibility-and-activation) are separate from installation.
 
 ## Hook Lifecycle & Request Flow
 

@@ -4,10 +4,10 @@ Use the Context MCP tools to preserve durable project understanding and reusable
 
 ## Entry & Ownership
 
-- Before substantial enduring work, check `context_session` (`action: "status"`) or search existing projects (`context_discovery` `action: "search"` or `context_project` `action: "search"`).
+- Before substantial enduring work, check `context_session` (`action: "status"`) or search existing projects (`context_search` `scope: "project", results: "entities"` or `context_project` `action: "search"`).
 - Attach a clear existing match with `context_session` (`action: "attach"`). Ask on ambiguity or before switching projects.
 - Create a new project (`context_project` `action: "create"`) only on explicit user intent; respect tracking opt-out. Trivial questions need no project.
-- `list`, `search`, and `read` never attach a project or start work. API4 exposes exactly eight tools, with no executable old-name aliases.
+- `list`, `search`, and `read` never attach a project or start work. API6 exposes exactly seven tools, with no executable old-name aliases. Writes return the same compact receipt in text and structured content, not project records/catalogs. Create returns id/revision; updates return revision and consequential effects. Document saves return revision/version, plus artifact_id only on creation; retain the submitted ID on edits. Read explicitly for saved bodies/catalogs.
 
 ## What to Save
 

@@ -1,5 +1,6 @@
 // Run from the repository root: npm test. Direct: node tests/pi/projects.mjs
 import assert from "node:assert/strict";
+import { assertWriteReceipt } from "../core/fixtures/receipts.mjs";
 import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, mkdir, symlink, writeFile, stat } from "node:fs/promises";
@@ -17,7 +18,7 @@ import {
   move,
 } from "../../src/core/projects/storage.ts";
 import { DatabaseSync } from "node:sqlite";
-import { withRead, withWrite } from "../../src/core/shared/database.ts";
+import { withRead, withWrite, insertOwner } from "../../src/core/shared/database.ts";
 import { documentBytes } from "../../src/core/projects/documents.ts";
 import { applyChanges, createTodo, needsApproval } from "../../src/core/projects/state.ts";
 import { writeReference } from "../../src/core/links/links.ts";
@@ -258,7 +259,9 @@ async function instance(
       .find((owner) => owner.tools.has(name))
       .tools.get(name).definition;
     const args = validateToolArguments(tool, { id: "check", name, arguments: params });
-    return tool.execute("check", args, undefined, undefined, context);
+    const response = await tool.execute("check", args, undefined, undefined, context);
+    assertWriteReceipt(name, params, response, { details: true });
+    return response;
   };
   const call = async (...args) => (await callRaw(...args)).structuredContent;
   await emit("session_start");
@@ -639,8 +642,9 @@ try {
         { start: a[0], new_text: "Current: revised\nHistorical: legacy reason" },
       ],
     });
-    item = changed.structuredContent;
-    assert.deepEqual(changed.details, item);
+    assert.deepEqual(changed.details, changed.structuredContent);
+    assert.deepEqual(JSON.parse(changed.content[0].text), changed.structuredContent);
+    item = await locate(lineRoot, owner.todo.id);
     assert.equal(
       JSON.parse(changed.content[0].text).version,
       item.documents.filter((doc) => doc.role === "topic")[0].current_version,
@@ -676,15 +680,16 @@ try {
     // A metadata-only intervening write retains the body pin but invalidates the owner revision.
     const prev = item;
     const pin = item.documents.filter((doc) => doc.role === "topic")[0].current_version;
-    item = (await upsert({ title: "Metadata changed", expected_version: pin })).structuredContent;
+    await upsert({ title: "Metadata changed", expected_version: pin });
+    item = await locate(lineRoot, owner.todo.id);
     assert.equal(item.documents.filter((doc) => doc.role === "topic")[0].current_version, pin);
     const now = anchors((await read()).structuredContent);
     await assert.rejects(
       upsert({ revision: prev.todo.revision, body_edits: [{ start: now[0], new_text: "same" }] }),
       /Stale revision/,
     );
-    item = (await upsert({ body_edits: [{ start: now[0], new_text: "Current: refreshed" }] }))
-      .structuredContent;
+    await upsert({ body_edits: [{ start: now[0], new_text: "Current: refreshed" }] });
+    item = await locate(lineRoot, owner.todo.id);
     await assert.rejects(
       upsert({ expected_version: pin, body_edits: [{ start: now[0], new_text: "stale" }] }),
       /changed/,
@@ -696,7 +701,8 @@ try {
     const eof = (await read()).structuredContent,
       ea = anchors(eof);
     assert.equal(eof.total_lines, 3);
-    item = (await upsert({ body_edits: [{ start: ea[2], new_text: "end" }] })).structuredContent;
+    await upsert({ body_edits: [{ start: ea[2], new_text: "end" }] });
+    item = await locate(lineRoot, owner.todo.id);
     assert.equal(
       bodyBytes(
         item,
@@ -712,7 +718,8 @@ try {
     );
     assert.equal(logicalState(), nonblank);
     // Whole annotated lines, including an oversized later line, never loop or skip.
-    item = (await upsert({ body: "x\n".repeat(900) })).structuredContent;
+    await upsert({ body: "x\n".repeat(900) });
+    item = await locate(lineRoot, owner.todo.id);
     let next = 1,
       count = 0;
     do {
@@ -723,7 +730,8 @@ try {
       next = p.next_line;
     } while (next !== null);
     assert.equal(count, 850);
-    item = (await upsert({ body: "short\n" + "x".repeat(12000) + "\nafter" })).structuredContent;
+    await upsert({ body: "short\n" + "x".repeat(12000) + "\nafter" });
+    item = await locate(lineRoot, owner.todo.id);
     assert.equal((await read()).structuredContent.next_line, 2);
     await assert.rejects(read({ start_line: 2 }), /character paging/);
     assert.equal(
@@ -737,16 +745,18 @@ try {
       12000,
     );
     // Effective stored size: 100000 plus one final LF only.
-    item = (await upsert({ body: "small" })).structuredContent;
+    await upsert({ body: "small" });
+    item = await locate(lineRoot, owner.todo.id);
     let sa = anchors((await read()).structuredContent);
-    item = (await upsert({ body_edits: [{ start: sa[0], new_text: "x".repeat(100000) }] }))
-      .structuredContent;
+    await upsert({ body_edits: [{ start: sa[0], new_text: "x".repeat(100000) }] });
+    item = await locate(lineRoot, owner.todo.id);
     assert.equal(
       bodyBytes(item, item.documents.filter((doc) => doc.role === "topic")[0].current_version)
         .length,
       100001,
     );
-    item = (await upsert({ body: "first\nlast" })).structuredContent;
+    await upsert({ body: "first\nlast" });
+    item = await locate(lineRoot, owner.todo.id);
     sa = anchors((await read()).structuredContent);
     const sizeBefore = logicalState();
     await assert.rejects(
@@ -755,19 +765,19 @@ try {
     );
     assert.equal(logicalState(), sizeBefore);
     // Editing a hidden optional body restores consultation eligibility like full replacement.
-    item = (await upsert({ required: false })).structuredContent;
+    await upsert({ required: false });
+    item = await locate(lineRoot, owner.todo.id);
     item = await tighten(lineRoot, owner.todo.id, item.todo.revision, {
       reason: "Synthetic hidden source",
       consult_on_demand_artifacts: [artifactId],
     });
     assert.ok(item.todo.context_policy.consult_on_demand_artifacts.includes(artifactId));
     const hiddenAnchors = anchors((await read()).structuredContent);
-    item = (
-      await upsert({
-        required: false,
-        body_edits: [{ start: hiddenAnchors[0], new_text: "restored" }],
-      })
-    ).structuredContent;
+    await upsert({
+      required: false,
+      body_edits: [{ start: hiddenAnchors[0], new_text: "restored" }],
+    });
+    item = await locate(lineRoot, owner.todo.id);
     assert.ok(!item.todo.context_policy.consult_on_demand_artifacts.includes(artifactId));
     // Fatal source decoding belongs only to new modes; failed edits remain atomic.
     const badPin = item.documents.filter((doc) => doc.role === "topic")[0].current_version;
@@ -787,8 +797,8 @@ try {
       ).body,
       "�\n",
     );
-    item = (await upsert({ body: "  legacy normalized  ", expected_version: badPin }))
-      .structuredContent;
+    await upsert({ body: "  legacy normalized  ", expected_version: badPin });
+    item = await locate(lineRoot, owner.todo.id);
     assert.equal(
       bodyBytes(
         item,
@@ -1363,7 +1373,8 @@ try {
     key: "approved",
     changes: { outcome: "New outcome" },
   });
-  assert.equal(accepted.todo.outcome, "New outcome");
+  assert.deepEqual(accepted, { saved: true, revision: 4 });
+  assert.equal((await locate(root, child.todo.id)).todo.outcome, "New outcome");
   await pi.extension.commands.get("context").handler("new simple", pi.ctx);
   assert.match(pi.warnings.at(-1), /chat.*context_project action create/);
   assert.equal((await list(root)).length, 3);
@@ -1375,12 +1386,13 @@ try {
   const author = await instance();
   assert.deepEqual(await author.call("context_session", { action: "status" }), { selected: null });
   assert.deepEqual(author.stored, []);
-  const owner = await author.call("context_project", {
+  const ownerCreated = await author.call("context_project", {
     action: "create",
     type: "simple",
     title: "Versioned identifiers",
     outcome: "Preserve record identity across conversion",
   });
+  const owner = await locate(continuationRoot, ownerCreated.id);
   const candidates = await author.call("context_project", {
     action: "search",
     query: "versioned identifiers",
@@ -1408,7 +1420,7 @@ try {
   const designed = await author.call("context_document", {
     action: "save",
     id: owner.todo.id,
-    revision: preserved.todo.revision,
+    revision: preserved.revision,
     title: "Identifier migration design",
     kind: "design",
     description: "Stable identity contract",
@@ -1436,14 +1448,14 @@ try {
   const durableBody = await fresh.call("context_document", {
     action: "read",
     id: owner.todo.id,
-    artifact_id: designed.documents.filter((doc) => doc.role === "topic")[0].id,
+    artifact_id: designed.artifact_id,
   });
   assert.equal(durableBody.body, designBody);
   assert.equal(durableBody.complete, true);
   const externalUpdate = await author.call("context_project", {
     action: "update",
     id: owner.todo.id,
-    revision: designed.todo.revision,
+    revision: designed.revision,
     key: "external-nuance",
     changes: { questions: [{ text: "External discovery: preserve imported aliases too." }] },
   });
@@ -1451,7 +1463,7 @@ try {
   const beforeStatusEntries = fresh.stored.length;
   const attachment = await fresh.call("context_session", { action: "status" });
   assert.equal(attachment.selected.id, owner.todo.id);
-  assert.equal(attachment.selected.revision, externalUpdate.todo.revision);
+  assert.equal(attachment.selected.revision, externalUpdate.revision);
   assert.equal(attachment.selected.status, "in_progress");
   assert.equal("current_state" in attachment.selected, false);
   assert.equal(fresh.stored.length, beforeStatusEntries);
@@ -1805,7 +1817,7 @@ try {
   const activityProject = createdRaw.structuredContent;
   assert.deepEqual(JSON.parse(createdRaw.content[0].text), {
     saved: true,
-    id: activityProject.todo.id,
+    id: activityProject.id,
     revision: 1,
   });
   assert.deepEqual(createdRaw.details, activityProject);
@@ -1820,69 +1832,70 @@ try {
     type: "simple",
     title: "Working child",
     outcome: "Save findings",
-    depends_on: [prerequisite.todo.id],
+    depends_on: [prerequisite.id],
   });
-  await activity.call("context_session", { action: "attach", selector: activityChild.todo.id });
-  await activity.call("context_project", { action: "read", selector: activityChild.todo.id });
+  await activity.call("context_session", { action: "attach", selector: activityChild.id });
+  await activity.call("context_project", { action: "read", selector: activityChild.id });
   await activity.call("context_session", {
     action: "acknowledge",
-    id: activityChild.todo.id,
+    id: activityChild.id,
     reason: "no_change",
     explanation: "Only read context",
   });
   const empty = await activity.call("context_project", {
     action: "update",
-    id: activityChild.todo.id,
+    id: activityChild.id,
     revision: 1,
     key: "empty",
     changes: {},
   });
-  assert.equal(empty.todo.status, "todo");
-  assert.equal((await locate(activityRoot, activityProject.todo.id)).todo.revision, 1);
+  assert.deepEqual(empty, { saved: true, revision: 2 });
+  assert.equal((await locate(activityRoot, activityChild.id)).todo.status, "todo");
+  assert.equal((await locate(activityRoot, activityProject.id)).todo.revision, 1);
   const activityChanges = { questions: [{ text: "Does preparation cover the revised scope?" }] };
   const startedRaw = await activity.callRaw("context_project", {
     action: "update",
-    id: activityChild.todo.id,
+    id: activityChild.id,
     revision: 2,
     key: "first-finding",
     changes: activityChanges,
   });
   const started = startedRaw.structuredContent;
   assert.deepEqual(startedRaw.details, started);
-  assert.deepEqual(started.todo, (await locate(activityRoot, activityChild.todo.id)).todo);
+  const startedOwner = await locate(activityRoot, activityChild.id);
   const startedReceipt = JSON.parse(startedRaw.content[0].text);
   assert.deepEqual(startedReceipt, {
     saved: true,
     revision: 3,
 
-    question_ids: [started.todo.open_questions[0].id],
+    question_ids: [startedOwner.todo.open_questions[0].id],
     status: "in_progress",
     dependency: started.dependency,
     affected_dependents: started.affected_dependents,
   });
-  assert.ok(startedRaw.content[0].text.length < JSON.stringify(started).length / 2);
+  assert.deepEqual(startedReceipt, started);
   const routineRaw = await activity.callRaw("context_project", {
     action: "update",
-    id: prerequisite.todo.id,
+    id: prerequisite.id,
     revision: 1,
     key: "routine-empty",
     changes: {},
   });
   assert.deepEqual(JSON.parse(routineRaw.content[0].text), { saved: true, revision: 2 });
-  assert.equal(started.todo.status, "in_progress");
+  assert.equal(startedOwner.todo.status, "in_progress");
   assert.equal(started.dependency.dependencies_satisfied, false);
   assert.equal(started.dependency.review_required, false);
-  assert.equal((await locate(activityRoot, activityProject.todo.id)).todo.status, "todo");
-  assert.equal((await locate(activityRoot, prerequisite.todo.id)).todo.status, "todo");
+  assert.equal((await locate(activityRoot, activityProject.id)).todo.status, "todo");
+  assert.equal((await locate(activityRoot, prerequisite.id)).todo.status, "todo");
   const replayRaw = await activity.callRaw("context_project", {
     action: "update",
-    id: activityChild.todo.id,
+    id: activityChild.id,
     revision: 2,
     key: "first-finding",
     changes: activityChanges,
   });
   const replay = replayRaw.structuredContent;
-  assert.deepEqual(replay.todo, started.todo);
+  assert.equal(replay.revision, started.revision);
   assert.deepEqual(replayRaw.details, replay);
   assert.deepEqual(JSON.parse(replayRaw.content[0].text), {
     saved: true,
@@ -1890,7 +1903,7 @@ try {
 
     question_ids: startedReceipt.question_ids,
   });
-  assert.equal((await locate(activityRoot, activityProject.todo.id)).todo.revision, 1);
+  assert.equal((await locate(activityRoot, activityProject.id)).todo.revision, 1);
   await activity.emit("context", {
     messages: activity.stored.filter((entry) => entry.type === "custom_message"),
   });
@@ -1906,7 +1919,7 @@ try {
   await assert.rejects(
     activity.call("context_project", {
       action: "update",
-      id: activityChild.todo.id,
+      id: activityChild.id,
       revision: 3,
       key: "too-soon",
       changes: { status: "done" },
@@ -1915,9 +1928,9 @@ try {
   );
   const activityDiscovery = await instance([], true);
   const activityRows = await activityDiscovery.call("context_project", { action: "list" });
-  assert.equal(activityRows.find((row) => row.id === activityChild.todo.id).status, "in_progress");
+  assert.equal(activityRows.find((row) => row.id === activityChild.id).status, "in_progress");
   assert.equal(
-    activityRows.find((row) => row.id === activityChild.todo.id).dependency.review_required,
+    activityRows.find((row) => row.id === activityChild.id).dependency.review_required,
     false,
   );
   await activityDiscovery.extension.commands.get("context").handler("", activityDiscovery.ctx);
@@ -1926,12 +1939,12 @@ try {
   // Artifact-first activity starts only its owner, even when another project is attached.
   await activity.call("context_project", {
     action: "update",
-    id: activityProject.todo.id,
+    id: activityProject.id,
     revision: 1,
     key: "reset-project",
     changes: { status: "todo" },
   });
-  await activity.call("context_session", { action: "attach", selector: activityProject.todo.id });
+  await activity.call("context_session", { action: "attach", selector: activityProject.id });
   const artifactChild = await activity.call("context_project", {
     action: "create",
     type: "simple",
@@ -1949,45 +1962,42 @@ try {
   };
   const artifactRaw = await activity.callRaw("context_document", {
     action: "save",
-    id: artifactChild.todo.id,
+    id: artifactChild.id,
     revision: 1,
     ...activityMetadata,
   });
   const artifactStarted = artifactRaw.structuredContent;
   assert.deepEqual(artifactRaw.details, artifactStarted);
-  assert.deepEqual(artifactStarted.todo, (await locate(activityRoot, artifactChild.todo.id)).todo);
+  const artifactOwner = await locate(activityRoot, artifactChild.id);
   assert.deepEqual(JSON.parse(artifactRaw.content[0].text), {
     saved: true,
     revision: 2,
-    artifact_id: artifactStarted.documents.filter((doc) => doc.role === "topic")[0].id,
-    version: artifactStarted.documents.filter((doc) => doc.role === "topic")[0].current_version,
+    artifact_id: artifactStarted.artifact_id,
+    version: artifactStarted.version,
     status: "in_progress",
   });
-  assert.ok(artifactRaw.content[0].text.length < JSON.stringify(artifactStarted).length / 2);
+  assert.deepEqual(JSON.parse(artifactRaw.content[0].text), artifactStarted);
   const metadataOnly = await activity.callRaw("context_document", {
     action: "save",
-    id: artifactChild.todo.id,
+    id: artifactChild.id,
     revision: 2,
-    artifact_id: artifactStarted.documents.filter((doc) => doc.role === "topic")[0].id,
-    expected_version: artifactStarted.documents.find((doc) => doc.role === "topic").current_version,
+    artifact_id: artifactStarted.artifact_id,
+    expected_version: artifactStarted.version,
     ...activityMetadata,
     body: undefined,
   });
-  assert.equal(JSON.parse(metadataOnly.content[0].text).artifact_id, artifactStarted.artifact_id);
-  assert.equal(
-    JSON.parse(metadataOnly.content[0].text).version,
-    artifactStarted.documents.find((doc) => doc.role === "topic").current_version,
-  );
+  assert.equal(JSON.parse(metadataOnly.content[0].text).artifact_id, undefined);
+  assert.equal(JSON.parse(metadataOnly.content[0].text).version, artifactStarted.version);
   const artifactRead = await activity.callRaw("context_document", {
     action: "read",
-    id: artifactChild.todo.id,
-    artifact_id: artifactStarted.documents.filter((doc) => doc.role === "topic")[0].id,
+    id: artifactChild.id,
+    artifact_id: artifactStarted.artifact_id,
   });
   assert.equal(artifactRead.structuredContent.body, "# Draft plan\n");
   assert.equal(artifactRead.structuredContent.complete, true);
   assert.ok(artifactRead.content[0].text.endsWith(artifactRead.structuredContent.body));
-  assert.equal(artifactStarted.todo.status, "in_progress");
-  assert.equal((await locate(activityRoot, activityProject.todo.id)).todo.status, "todo");
+  assert.equal(artifactOwner.todo.status, "in_progress");
+  assert.equal((await locate(activityRoot, activityProject.id)).todo.status, "todo");
   assert.match(activity.statuses.at(-1), /^project · todo · .* · Activity$/);
   await activity.emit("context", {
     messages: activity.stored.filter((entry) => entry.type === "custom_message"),
@@ -1997,7 +2007,7 @@ try {
     0,
   );
   for (const status of ["done", "canceled"]) {
-    const parent = await locate(activityRoot, activityProject.todo.id);
+    const parent = await locate(activityRoot, activityProject.id);
     const terminalParent = await activity.call("context_project", {
       action: "update",
       id: parent.todo.id,
@@ -2005,7 +2015,7 @@ try {
       key: `parent-${status}`,
       changes: { status },
     });
-    const child = await locate(activityRoot, artifactChild.todo.id);
+    const child = await locate(activityRoot, artifactChild.id);
     const terminalChild = await activity.call("context_project", {
       action: "update",
       id: child.todo.id,
@@ -2016,21 +2026,27 @@ try {
     const noted = await activity.call("context_project", {
       action: "update",
       id: child.todo.id,
-      revision: terminalChild.todo.revision,
+      revision: terminalChild.revision,
       key: `note-${status}`,
       changes: { questions: [{ text: "Keep historical notes" }] },
     });
     const archived = await activity.call("context_document", {
       action: "save",
       id: child.todo.id,
-      revision: noted.todo.revision,
+      revision: noted.revision,
       ...activityMetadata,
-      artifact_id: artifactStarted.documents.filter((doc) => doc.role === "topic")[0].id,
-      expected_version: noted.documents.find((doc) => doc.role === "topic").current_version,
+      artifact_id: artifactStarted.artifact_id,
+      expected_version: (await locate(activityRoot, child.todo.id)).documents.find(
+        (doc) => doc.id === artifactStarted.artifact_id,
+      ).current_version,
       body: `# ${status} notes`,
     });
-    assert.equal(archived.todo.status, status);
-    assert.deepEqual((await locate(activityRoot, parent.todo.id)).todo, terminalParent.todo);
+    assert.equal(archived.status, undefined);
+    assert.equal((await locate(activityRoot, child.todo.id)).todo.status, status);
+    assert.equal(
+      (await locate(activityRoot, parent.todo.id)).todo.revision,
+      terminalParent.revision,
+    );
   }
   process.env.CONTEXT_STORE_PATH = root;
 
@@ -2236,20 +2252,24 @@ try {
   await chat.extension.commands.get("context").handler("", chat.ctx);
   assert.equal(restoreSelection(chat.stored), undefined);
   assert.equal(chat.panels.length, 0);
-  assert.match(chat.warnings.at(-1), /include_closed/);
-  const openChat = await chat.call("context_discovery", { action: "list" });
-  const allChat = await chat.call("context_discovery", { action: "list", include_closed: true });
+  assert.match(chat.warnings.at(-1), /include_done/);
+  const openChat = await chat.call("context_project", { action: "list" });
+  const allChat = await chat.call("context_project", { action: "list", include_done: true });
+  await assert.rejects(
+    chat.call("context_search", { query: "Archived", scope: "all", results: "passages" }),
+    /Passages require project/,
+  );
   assert.ok(!JSON.stringify(openChat).includes(doneProject.todo.id));
   assert.ok(JSON.stringify(allChat).includes(doneProject.todo.id));
   assert.ok(JSON.stringify(allChat).includes(canceledProject.todo.id));
   assert.ok(
-    JSON.stringify(
-      await chat.call("context_discovery", { action: "search", query: "你好" }),
-    ).includes(unicodeProject.todo.id),
+    JSON.stringify(await chat.call("context_search", { scope: "all", query: "你好" })).includes(
+      unicodeProject.todo.id,
+    ),
   );
   assert.ok(
     JSON.stringify(
-      await chat.call("context_discovery", { action: "search", query: "Archived" }),
+      await chat.call("context_search", { results: "entities", query: "Archived" }),
     ).includes(doneProject.todo.id),
   );
   await assert.rejects(
@@ -2274,7 +2294,7 @@ try {
   const completed = await instance();
   assert.ok(
     JSON.stringify(
-      await completed.call("context_discovery", { action: "list", include_closed: true }),
+      await completed.call("context_project", { action: "list", include_done: true }),
     ).includes(onlyClosed.todo.id),
   );
   await completed.call("context_session", { action: "attach", selector: onlyClosed.todo.id });
@@ -2316,14 +2336,15 @@ try {
   const linked = linkedRaw.structuredContent;
   const externalId = linked.external_link_ids[0];
   assert.equal(JSON.parse(linkedRaw.content[0].text).external_link_ids[0], externalId);
-  assert.equal(linked.todo.external_links[0].id, externalId);
+  const linkedOwner = await locate(root, sibling.todo.id);
+  assert.equal(linkedOwner.todo.external_links[0].id, externalId);
   assert(!pi.extension.tools.has("context_project_linear"));
   const beforeMetadataDenial = savedJSON(sibling);
   await assert.rejects(
     pi.call("context_project", {
       action: "update",
       id: sibling.todo.id,
-      revision: linked.todo.revision,
+      revision: linked.revision,
       key: "bad-link",
       changes: {
         external_links: { update: [{ id: externalId, kind: "reference", coverage: "whole" }] },
@@ -2337,7 +2358,7 @@ try {
     {
       action: "update",
       id: sibling.todo.id,
-      revision: linked.todo.revision,
+      revision: linked.revision,
       key: "observed",
       changes: {
         external_links: {
@@ -2352,8 +2373,9 @@ try {
     },
     metadataCtx,
   );
-  assert.equal(observed.todo.status, linked.todo.status);
-  assert.equal(observed.todo.external_links[0].coverage, "partial");
+  assert.equal(observed.status, undefined);
+  assert.equal((await locate(root, sibling.todo.id)).todo.status, linkedOwner.todo.status);
+  assert.equal((await locate(root, sibling.todo.id)).todo.external_links[0].coverage, "partial");
   assert.equal(
     (await locate(root, sibling.todo.id)).todo.external_links[0].observation.status,
     "Done",
@@ -2363,13 +2385,13 @@ try {
     {
       action: "update",
       id: sibling.todo.id,
-      revision: observed.todo.revision,
+      revision: observed.revision,
       key: "unlink",
       changes: { external_links: { remove: [externalId] } },
     },
     metadataCtx,
   );
-  assert.deepEqual(written.todo.external_links, []);
+  assert.deepEqual((await locate(root, sibling.todo.id)).todo.external_links, []);
   assert.deepEqual(calls, []);
   const retiredBefore = savedJSON(sibling);
   await pi.extension.commands.get("context").handler("sync", pi.ctx);
@@ -2407,7 +2429,7 @@ try {
     await compacting.emit("session_compact", { reason, willRetry: reason === "overflow" });
     assert.equal(
       pendingReconciliation(compacting.stored, sibling.todo.id).revision,
-      written.todo.revision,
+      written.revision,
     );
     // Fresh context loads saved state separately from the lossy summary.
     const continuedUser = { role: "user", content: "Continue after compaction", timestamp: 50 };
@@ -2436,6 +2458,11 @@ try {
       signal: new AbortController().signal,
     });
     await reopened.emit("session_compact", { reason });
+    const [secondContext] = await reopened.emit("context", { messages: [] });
+    const secondBrief = secondContext.messages.at(-1).content;
+    assert.match(secondBrief, /After each compaction, compare the retained conversation/);
+    assert.match(secondBrief, /Compaction reconciliation pending/);
+    assert.match(secondBrief, /Observe/);
     assert.equal((await reopened.emit("agent_before_settle", boundary))[0], undefined);
     await reopened.call("context_session", {
       action: "acknowledge",
@@ -3688,7 +3715,9 @@ try {
     key: "autonomous",
     changes: autoChanges,
   });
-  const autoSaved = autoRaw.structuredContent;
+  const autoSavedReceipt = autoRaw.structuredContent;
+  assert.deepEqual(JSON.parse(autoRaw.content[0].text), autoSavedReceipt);
+  const autoSaved = await locate(root, autonomousTodo.todo.id);
   assert.equal(JSON.stringify(autoChanges), autoInput);
   assert.deepEqual(autoSaved.todo.outcome_approval, {
     source: "user_evidence",
@@ -3754,7 +3783,8 @@ try {
     changes: nativeChanges,
   });
   assert.deepEqual(nativeChanges, { outcome: "Natively confirmed goal" });
-  assert.deepEqual(confirmed.todo.outcome_approval, {
+  assert.equal(confirmed.revision, 3);
+  assert.deepEqual((await locate(root, autonomousTodo.todo.id)).todo.outcome_approval, {
     source: "native_confirmation",
     session_id: "test-session",
     recorded_at_revision: 3,
@@ -3875,7 +3905,11 @@ try {
     "reference",
   );
   assert.equal(retained.todo.revision, unhidden.revision);
-  assert.deepEqual(retained.todo.outcome_approval, confirmed.todo.outcome_approval);
+  assert.deepEqual(retained.todo.outcome_approval, {
+    source: "native_confirmation",
+    session_id: "test-session",
+    recorded_at_revision: confirmed.revision,
+  });
 
   // Boundary loads are retained once: no artifact rereads or full refreshes on ordinary/local-update requests.
   const boundaryTodo = await create(
@@ -3969,7 +4003,7 @@ try {
       questions: [{ id: external.todo.open_questions[0].id, text: "Verify the finding" }],
     },
   });
-  assert.equal(own.todo.revision, 4);
+  assert.equal(own.revision, 4);
   const [ownContext] = await boundarySession.emit("context", { messages: drift.messages });
   assert.ok(ownContext.messages.some((message) => message.customType === "context-drift-v1")); // Reading/acknowledging does not erase delivered input.
   assert.equal(noteMessages().length, 2);
@@ -4326,7 +4360,7 @@ try {
   });
   const namespacePending = {
     id: boundaryTodo.todo.id,
-    revision: own.todo.revision,
+    revision: own.revision,
     pending: true,
     reason: "manual",
   };
@@ -4352,7 +4386,7 @@ try {
         title: boundaryTodo.todo.title,
         outcome: boundaryTodo.todo.outcome,
         status: "in_progress",
-        revision: own.todo.revision,
+        revision: own.revision,
         current_state: {
           evidence: [
             {
@@ -4372,7 +4406,7 @@ try {
     grounding: [],
     prerequisites: [],
     links: { outgoing: [], incoming: [] },
-    watch: [{ id: boundaryTodo.todo.id, revision: own.todo.revision }],
+    watch: [{ id: boundaryTodo.todo.id, revision: own.revision }],
   };
   historicalBrief.details.project_tool_api = 1;
   historicalBrief.details.context_model = 2;
@@ -4423,7 +4457,7 @@ try {
   const currentBrief = namespaceRefresh.messages.find(
     (entry) => entry.customType === "context-brief-v1",
   );
-  assert.equal(currentBrief.details.project_tool_api, 4);
+  assert.equal(currentBrief.details.project_tool_api, 6);
   assert.match(currentBrief.content, /Compaction reconciliation pending/);
   assert.doesNotMatch(currentBrief.content, /\btodo_(?:artifact|checkpoint|ack)\b/);
   namespaceReopened.flush();
@@ -4589,7 +4623,7 @@ try {
       (message) => message.customType === "context-brief-v1",
     );
     assert.ok(appendedBrief);
-    assert.equal(appendedBrief.details.project_tool_api, 4);
+    assert.equal(appendedBrief.details.project_tool_api, 6);
     assert.doesNotMatch(appendedBrief.content, /Compaction reconciliation pending/);
     assert.doesNotMatch(appendedBrief.content, /\btodo_(?:artifact|checkpoint|ack)\b/);
     const appendedPayload = JSON.parse(
@@ -5038,10 +5072,11 @@ try {
     key: "c-done",
     changes: { status: "done" },
   });
-  const cDone = cDoneRaw.structuredContent;
-  assert.deepEqual(JSON.parse(cDoneRaw.content[0].text).dependency, cDone.dependency);
+  const cDoneReceipt = cDoneRaw.structuredContent;
+  const cDone = await locate(dependencyRoot, c.todo.id);
+  assert.deepEqual(JSON.parse(cDoneRaw.content[0].text), cDoneReceipt);
   assert.equal(JSON.parse(cDoneRaw.content[0].text).status, "done");
-  assert.equal(cDone.dependency.dependencies_satisfied, true);
+  assert.equal(cDoneReceipt.dependency.dependencies_satisfied, true);
   const bFile = await savedJSON(b);
   const cFile = await savedJSON(c);
   const aReopened = await set(aDone, { status: "todo" }, "reopen");
@@ -5086,7 +5121,7 @@ try {
   assert.equal(programmatic.dependency.review_required, true);
   const inspected = await depsSession.call("context_project", {
     action: "read",
-    selector: programmatic.todo.id,
+    selector: programmatic.id,
   });
   assert.equal(
     inspected.dependency.waiting_on.find((row) => row.id === b.todo.id).status,
@@ -5095,12 +5130,12 @@ try {
   const commandSession = await instance([], true);
   await commandSession.call("context_session", {
     action: "attach",
-    selector: programmatic.todo.id,
+    selector: programmatic.id,
   });
   await commandSession.extension.commands
     .get("context")
     .handler("set-status in_progress", commandSession.ctx);
-  assert.equal((await locate(dependencyRoot, programmatic.todo.id)).todo.status, "in_progress");
+  assert.equal((await locate(dependencyRoot, programmatic.id)).todo.status, "in_progress");
   // Removed prerequisites are no longer watched, even if the old graph expands afterwards.
   await depsSession.call("context_project", { action: "read", selector: c.todo.id });
   await create(
@@ -5291,11 +5326,12 @@ try {
       expected_version: legacyTopic.current_version,
       kind: "research",
     });
-    assert.equal(reclassified.documents.find((doc) => doc.id === legacyTopic.id).kind, "research");
+    const reclassifiedOwner = await locate(legacyRoot, imported.id);
     assert.equal(
-      reclassified.documents.find((doc) => doc.id === legacyTopic.id).current_version,
-      legacyTopic.current_version,
+      reclassifiedOwner.documents.find((doc) => doc.id === legacyTopic.id).kind,
+      "research",
     );
+    assert.equal(reclassified.version, legacyTopic.current_version);
     assert.deepEqual(bodyBytes(legacyItem, archive.current_version), sourceBytes);
     assert.deepEqual(retained(), retainedBefore);
     process.env.CONTEXT_STORE_PATH = root;
@@ -5420,7 +5456,11 @@ try {
     expected_version: currentLargeBrief.current_version,
     body: "Consolidated",
   });
-  assert.equal(await readArtifact(root, repaired, currentLargeBrief.id), "Consolidated\n");
+  assert.equal(
+    await readArtifact(root, await locate(root, child.todo.id), currentLargeBrief.id),
+    "Consolidated\n",
+  );
+  assert.equal(repaired.revision, currentLarge.todo.revision + 1);
   const largeAttach = await instance();
   assert.equal(
     (await largeAttach.call("context_session", { action: "attach", selector: child.todo.id }))
@@ -5726,7 +5766,7 @@ try {
       (
         await retrieval.call(questionTool, {
           ...questionArgs,
-          expected_revision: replacement.todo.revision,
+          expected_revision: replacement.revision,
         })
       ).body,
       "Unrelated owner finding?\n",
@@ -5739,7 +5779,7 @@ try {
     await retrieval.call("context_document", {
       action: "save",
       id: retrievalChild.todo.id,
-      revision: replacement.todo.revision,
+      revision: replacement.revision,
       artifact_id: document.id,
       expected_version: expectedVersion,
       body: "New current document",
@@ -6207,23 +6247,19 @@ try {
   {
     process.env.CONTEXT_STORE_PATH = join(scratch, "visual-cards");
     const visual = await instance();
-    const prerequisite = (
-      await visual.call("context_project", {
-        action: "create",
-        type: "simple",
-        title: "Visual prerequisite",
-        outcome: "Prepare",
-      })
-    ).todo;
-    const visualItem = (
-      await visual.call("context_project", {
-        action: "create",
-        type: "simple",
-        title: "Visual target",
-        outcome: "Read evidence before completion",
-        depends_on: [prerequisite.id],
-      })
-    ).todo;
+    const prerequisite = await visual.call("context_project", {
+      action: "create",
+      type: "simple",
+      title: "Visual prerequisite",
+      outcome: "Prepare",
+    });
+    const visualItem = await visual.call("context_project", {
+      action: "create",
+      type: "simple",
+      title: "Visual target",
+      outcome: "Read evidence before completion",
+      depends_on: [prerequisite.id],
+    });
     const stripVisual = (text) => text.replace(/\x1b\[[0-9;]*m/g, "");
     const show = async (name, args) => {
       const output = await visual.callRaw(name, args);
@@ -6271,7 +6307,7 @@ try {
         key: "visual-saved",
         changes: { questions: [{ text: "See https://example.com/evidence?" }] },
       }),
-      /Saved[\s\S]*r2/,
+      /"saved": true[\s\S]*"revision": 2/,
     );
     await visual.call("context_project", {
       action: "update",
@@ -6320,6 +6356,40 @@ try {
     );
     process.env.CONTEXT_STORE_PATH = root;
   }
+
+  // Synthetic fanout fixture: one transaction avoids hundreds of unrelated setup operations.
+  // A real tool checkpoint must deliver every consequence even beyond the ordinary read cap.
+  const receiptRoot = join(scratch, "receipt-fanout");
+  process.env.CONTEXT_STORE_PATH = receiptRoot;
+  const receiptSession = await instance();
+  const receiptOwner = await receiptSession.call("context_project", {
+    action: "create",
+    title: "DO_NOT_ECHO_OWNER",
+    outcome: "Complete receipts",
+  });
+  withWrite(receiptRoot, (db) => {
+    for (let i = 0; i < 200; i++) {
+      const dependent = createTodo("project", "DO_NOT_ECHO_DEPENDENT", "Synthetic fanout");
+      dependent.depends_on = [receiptOwner.id];
+      insertOwner(db, dependent);
+    }
+  });
+  const fanout = await receiptSession.callRaw("context_project", {
+    action: "update",
+    id: receiptOwner.id,
+    revision: 1,
+    key: "fanout",
+    changes: { status: "canceled" },
+  });
+  assert.ok(fanout.content[0].text.length > 45000);
+  assert.equal(fanout.structuredContent.affected_dependents.length, 200);
+  assert.ok(
+    fanout.structuredContent.affected_dependents.every(
+      (row) => row.review_required && row.waiting_on[0].status === "canceled",
+    ),
+  );
+  assert.doesNotMatch(fanout.content[0].text, /DO_NOT_ECHO/);
+  process.env.CONTEXT_STORE_PATH = root;
 
   // Corruption is still visible and never silently reset.
   withWrite(root, (db) => {

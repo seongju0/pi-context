@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { assertWriteReceipt } from "../core/fixtures/receipts.mjs";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { withWrite, insertOwner } from "../../src/core/shared/database.ts";
+import { createTodo } from "../../src/core/projects/state.ts";
 
 const repoRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const scratch = mkdtempSync(join(tmpdir(), "context-mcp-test-"));
@@ -42,6 +45,7 @@ const client = new Client({ name: "context-test-client", version: "0.1.0" });
 
 async function call(name, args = {}) {
   const response = await client.callTool({ name, arguments: args });
+  assertWriteReceipt(name, args, response);
   return response;
 }
 
@@ -55,11 +59,13 @@ try {
   assert.deepEqual(names, [...mcpToolNames].sort());
   // ListTools is the model-visible contract, not just a schema inventory.
   const descriptions = new Map(tools.map((tool) => [tool.name, tool.description]));
-  const { projectSetupGuidance } = await import("../../src/core/shared/guidance.ts");
+  const { projectSetupGuidance, projectReceiptGuidance } =
+    await import("../../src/core/shared/guidance.ts");
   assert.ok(
     descriptions.get("context_project").includes(projectSetupGuidance),
     "MCP exposes setup guidance before attachment",
   );
+  assert.ok(descriptions.get("context_project").includes(projectReceiptGuidance));
   for (const [name, reminders] of [
     [
       "context_project",
@@ -84,7 +90,7 @@ try {
         "read uses id/artifact_id",
         "save requires id AND revision even on creation",
         "existing updates also require artifact_id/current expected_version",
-        "saved/revision/artifact_id/version",
+        "saved/revision/version",
         "revision is the owner revision for a next save",
         "version is an opaque document pin",
         "does not clear reconciliation",
@@ -142,7 +148,6 @@ try {
       [
         /Read Brief\/topic\/archive/,
         /Creation requires title, kind, description, lifecycle, required and body/,
-        /EVERY existing update requires current revision and expected_version/,
         /including full-body\/metadata-only updates/,
         /Omitted metadata is preserved/,
         /omit kind for Brief or to preserve imported kind/,
@@ -216,7 +221,7 @@ try {
     title: "Extract Context MCP",
     outcome: "Use durable context across Pi and Antigravity",
   });
-  const projectId = created.structuredContent.todo.id;
+  const projectId = created.structuredContent.id;
   assert.ok(projectId);
 
   const attached = await call("context_session", { action: "attach", selector: projectId });
@@ -228,6 +233,7 @@ try {
     /locate the old claim and known companion qualifications/,
   );
   assert.match(attached.structuredContent.guidance, /Read back affected excerpts before handoff/);
+  assert.match(attached.structuredContent.guidance, /Remember what changes decisions/);
 
   // 4. Detach blocked until checkpoint or ack; malformed ack & malformed _session_id must NOT unlock detach
   const blockedDetach = await call("context_session", { action: "detach" });
@@ -316,6 +322,8 @@ try {
     explanation: "Verified initial attached state before checkpoint",
   });
   assert.equal(ackInitial.isError, undefined);
+  assert.deepEqual(JSON.parse(ackInitial.content[0].text), { acknowledged: true });
+  assert.deepEqual(ackInitial.structuredContent, { acknowledged: true });
 
   // 5. Checkpoint with evidence, and verify approval gate on outcome change
   const gated = await call("context_project", {
@@ -336,8 +344,8 @@ try {
     changes: { questions: [{ text: "Stdio MCP server verified with real SDK client?" }] },
   });
   assert.equal(cp.isError, undefined);
-  assert.equal(cp.structuredContent.todo.revision, 2);
-  assert.equal(cp.structuredContent.todo.open_questions.length, 1);
+  assert.equal(cp.structuredContent.revision, 2);
+  assert.equal(cp.structuredContent.question_ids.length, 1);
   assert.equal(cp.structuredContent.evidence_ids, undefined);
 
   // 6. Malformed artifact action must reject without mutating revision or catalog
@@ -382,11 +390,8 @@ try {
   const savedReceipt = JSON.parse(art.content[0].text);
   const artifactId = savedReceipt.artifact_id;
   const version = savedReceipt.version;
-  assert.equal(artifactId, art.structuredContent.artifact_id);
-  assert.equal(
-    version,
-    art.structuredContent.documents.find((d) => d.id === artifactId).current_version,
-  );
+  for (const [key, value] of Object.entries(savedReceipt))
+    assert.equal(art.structuredContent[key], value);
   assert.deepEqual(savedReceipt, {
     saved: true,
     revision: 3,
@@ -423,20 +428,17 @@ try {
     body_edits: [{ start: line2Anchor, new_text: "Line two updated" }],
   });
   assert.equal(editedArt.isError, undefined);
-  const editedVersion = editedArt.structuredContent.documents.find(
-    (d) => d.id === artifactId,
-  ).current_version;
+  const editedVersion = editedArt.structuredContent.version;
   assert.deepEqual(JSON.parse(editedArt.content[0].text), {
     saved: true,
     revision: savedReceipt.revision + 1,
-    artifact_id: artifactId,
     version: editedVersion,
   });
   const readEdited = await call("context_document", {
     action: "read",
     id: projectId,
     artifact_id: artifactId,
-    expected_version: editedVersion,
+    expected_version: editedArt.structuredContent.version,
     offset: 0,
   });
   assert.equal(readEdited.structuredContent.body, "Line one\nLine two updated\n");
@@ -453,7 +455,7 @@ try {
     action: "read_question",
     id: projectId,
     expected_revision: 4,
-    record_id: cp.structuredContent.todo.open_questions[0].id,
+    record_id: cp.structuredContent.question_ids[0],
   });
   assert.equal(recPage.isError, undefined);
   assert.match(recPage.structuredContent.body, /Stdio MCP server verified/);
@@ -461,7 +463,7 @@ try {
     action: "read_question",
     id: projectId,
     expected_revision: 4,
-    record_id: cp.structuredContent.todo.open_questions[0].id,
+    record_id: cp.structuredContent.question_ids[0],
     limit: 8,
   });
   const { tool: questionTool, ...questionNext } = questionStart.structuredContent.read;
@@ -473,10 +475,16 @@ try {
     questionStart.structuredContent.body + questionContinuation.structuredContent.body,
     recPage.structuredContent.body.slice(0, 16),
   );
-  const bestEntities = await call("context_discovery", {
-    action: "search",
-    kind: "project",
-    scope_project_id: projectId,
+  assert.equal((await call("context_discovery", { action: "list" })).isError, true);
+  assert.equal(
+    (await call("context_search", { query: "MCP", scope: "knowledge", results: "passages" }))
+      .isError,
+    true,
+  );
+  const bestEntities = await call("context_search", {
+    results: "entities",
+    scope: "project",
+    selector: projectId,
     query: "MCP",
   });
   const passages = await call("context_search", { selector: projectId, query: "MCP" });
@@ -498,7 +506,25 @@ try {
   );
   const beforeInvalid = (await call("context_project", { action: "read", selector: projectId }))
     .structuredContent;
+  const readTarget = {
+    action: "read",
+    id: projectId,
+    artifact_id: artifactId,
+    expected_version: editedVersion,
+  };
   for (const [tool, args] of [
+    ["context_document", { ...readTarget, tool: "context_project" }],
+    [
+      "context_document",
+      {
+        ...readTarget,
+        tool: "context_document",
+        action: "save",
+        revision: editedArt.structuredContent.revision,
+        body: "forbidden",
+      },
+    ],
+    ["context_document", { ...readTarget, start_line: 1, end_line: 2, limit: 10 }],
     ["context_project", { action: "read", selector: projectId, changes: {} }],
     [
       "context_document",
@@ -607,7 +633,13 @@ try {
   assert.equal(listedLinks.isError, undefined);
   assert.equal(listedLinks.structuredContent.items.length, 1);
 
-  const found = await call("context_discovery", { action: "search", query: "Stdio JSON-RPC" });
+  const found = await call("context_search", { scope: "all", query: "Stdio JSON-RPC" });
+  const linkedSearch = await call("context_search", {
+    scope: "knowledge",
+    selector: projectId,
+    query: "Stdio JSON-RPC",
+  });
+  assert.deepEqual(linkedSearch.structuredContent.results, found.structuredContent.results);
   assert.equal(found.structuredContent.results.length, 1);
   assert.equal(found.structuredContent.results[0].kind, "knowledge");
   const { tool: knowledgeTool, ...knowledgeTarget } = found.structuredContent.results[0].read;
@@ -734,7 +766,7 @@ try {
       outcome: "Stay isolated from conv-A",
       _session_id: "conv-B",
     })
-  ).structuredContent.todo.id;
+  ).structuredContent.id;
 
   await call("context_session", { action: "attach", selector: projectId, _session_id: "conv-A" });
   await call("context_session", { action: "attach", selector: projectB, _session_id: "conv-B" });
@@ -777,7 +809,7 @@ try {
     title: "Large orientation",
     outcome: "Keep late findings and source navigation available to text consumers",
   });
-  const largeId = largeCreated.structuredContent.todo.id;
+  const largeId = largeCreated.structuredContent.id;
   const lateFinding = "LATE_ORIENTATION_FINDING";
   const largeBody =
     "Approved direction, not execution permission\nRetain the causal explanation\nApproval scope remains narrow\nDraft alternative remains uncertain\nNot yet verified\nDo not infer approval\n" +
@@ -787,13 +819,15 @@ try {
     "\n" +
     lateFinding +
     "\n";
-  const largeBrief = largeCreated.structuredContent.documents.find((d) => d.role === "brief");
+  const largeBrief = (
+    await largeCall("context_project", { action: "read", selector: largeId })
+  ).structuredContent.documents.find((d) => d.role === "brief");
   const briefSaved = await largeCall("context_document", {
     action: "save",
     id: largeId,
     revision: 1,
-    artifact_id: largeBrief.id,
-    expected_version: largeBrief.current_version,
+    artifact_id: largeBrief.artifact_id,
+    expected_version: largeBrief.version,
     body: largeBody,
   });
   assert.equal(briefSaved.isError, undefined);
@@ -802,7 +836,7 @@ try {
   const largeCheckpoint = await largeCall("context_project", {
     action: "update",
     id: largeId,
-    revision: briefSaved.structuredContent.todo.revision,
+    revision: briefSaved.structuredContent.revision,
     key: "large-orientation-metadata",
     changes: {
       questions: [{ text: "Which remaining uncertainty needs evidence?" }],
@@ -824,7 +858,7 @@ try {
   const largeArtifact = await largeCall("context_document", {
     action: "save",
     id: largeId,
-    revision: largeCheckpoint.structuredContent.todo.revision,
+    revision: largeCheckpoint.structuredContent.revision,
     title: "Required orientation source",
     kind: "design",
     description: "Source navigation must survive the large orientation",
@@ -839,7 +873,7 @@ try {
   const directReference = await largeCall("context_link", {
     action: "reference_add",
     project_id: largeId,
-    expected_revision: largeArtifact.structuredContent.todo.revision,
+    expected_revision: largeArtifact.structuredContent.revision,
     reference: {
       kind: "project-grounding",
       source_project_id: frozen.projects[0].id,
@@ -962,8 +996,7 @@ try {
     largeAttachResponse.content[0].text.slice(targetAt, targetAt + exactReadJson.length),
   );
   assert.deepEqual(textRead, expectedRead);
-  const { tool: requiredTool, ...requiredArgs } = textRead;
-  const requiredRead = await largeCall(requiredTool, requiredArgs);
+  const requiredRead = await largeCall(textRead.tool, textRead);
   assert.equal(requiredRead.isError, undefined);
   assert.equal(requiredRead.structuredContent.body, requiredBody);
 
@@ -975,7 +1008,9 @@ try {
   });
   assert.equal(largeGet.isError, undefined);
   assert.doesNotMatch(largeGet.content[0].text, /LATE_ORIENTATION_FINDING/);
-  assert.ok(largeGet.structuredContent.documents.some((d) => d.artifact_id === largeBrief.id));
+  assert.ok(
+    largeGet.structuredContent.documents.some((d) => d.artifact_id === largeBrief.artifact_id),
+  );
   assert.equal(largeGet.structuredContent.todo.current_state, undefined);
   assert.equal(
     loadSession(largeSession).selected_meta.brief_tokens,
@@ -1053,7 +1088,7 @@ try {
     title: "Question cap",
     outcome: "Replay ordering",
   });
-  const capId = capCreated.structuredContent.todo.id;
+  const capId = capCreated.structuredContent.id;
   const capFirst = await call("context_project", {
     action: "update",
     id: capId,
@@ -1068,7 +1103,8 @@ try {
     },
   });
   assert.equal(capFirst.isError, undefined);
-  assert.deepEqual(capFirst.structuredContent.todo.outcome_approval, {
+  const capFirstRead = await call("context_project", { action: "read", selector: capId });
+  assert.deepEqual(capFirstRead.structuredContent.todo.outcome_approval, {
     source: "user_evidence",
     evidence: "User explicitly approves this exact goal",
     recorded_at_revision: 2,
@@ -1081,21 +1117,21 @@ try {
   };
   const capSaved = await call("context_project", { action: "update", ...capInput });
   assert.equal(capSaved.isError, undefined);
-  assert.equal(capSaved.structuredContent.todo.open_questions.length, 80);
+  assert.equal(capSaved.structuredContent.question_ids.length, 1);
   const capFull = await call("context_project", { action: "read", selector: capId, view: "full" });
   assert.equal(capFull.isError, undefined);
-  assert.deepEqual(capFull.structuredContent.todo, capSaved.structuredContent.todo);
+  assert.equal(capFull.structuredContent.todo.open_questions.length, 80);
   assert.equal(
     capFull.structuredContent.todo.open_questions[78].text,
-    capFirst.structuredContent.todo.open_questions[78].text,
+    capFirstRead.structuredContent.todo.open_questions[78].text,
   );
   assert.ok(JSON.stringify(capFull.structuredContent).length > 45000);
   assert.ok(capFull.content[0].text.length < JSON.stringify(capFull.structuredContent).length);
   assert.match(capFull.content[0].text, /Display truncated/);
   assert.deepEqual(
     (await call("context_project", { action: "update", ...capInput, revision: 999 }))
-      .structuredContent.todo,
-    capSaved.structuredContent.todo,
+      .structuredContent,
+    capSaved.structuredContent,
   );
   for (const changes of [
     { evidence: {} },
@@ -1109,15 +1145,15 @@ try {
     assert.deepEqual(
       (await call("context_project", { action: "read", selector: capId, view: "full" }))
         .structuredContent.todo,
-      capSaved.structuredContent.todo,
+      capFull.structuredContent.todo,
     );
   }
 
-  const resolvedQuestion = capSaved.structuredContent.todo.open_questions[0];
+  const resolvedQuestion = capFull.structuredContent.todo.open_questions[0];
   const capResolved = await call("context_project", {
     action: "update",
     id: capId,
-    revision: capSaved.structuredContent.todo.revision,
+    revision: capSaved.structuredContent.revision,
     key: "resolve-evidence",
     changes: {
       questions: [
@@ -1132,7 +1168,7 @@ try {
   const resolvedRead = {
     action: "read_question",
     id: capId,
-    expected_revision: capResolved.structuredContent.todo.revision,
+    expected_revision: capResolved.structuredContent.revision,
     record_id: resolvedQuestion.id,
   };
   assert.equal((await call("context_project", resolvedRead)).isError, true);
@@ -1149,7 +1185,7 @@ try {
       title: "External metadata",
       outcome: "No provider effects",
     })
-  ).structuredContent.todo;
+  ).structuredContent;
   await call("context_session", {
     action: "attach",
     selector: metadataProject.id,
@@ -1176,13 +1212,15 @@ try {
   };
   const added = await call("context_project", { action: "update", ...addInput });
   assert.equal(added.isError, undefined);
+  assert.equal(added.structuredContent.status, "in_progress");
   const externalId = added.structuredContent.external_link_ids[0];
   assert.deepEqual(JSON.parse(added.content[0].text).external_link_ids, [externalId]);
   assert.deepEqual(
     (await call("context_project", { action: "update", ...addInput, revision: 99 }))
-      .structuredContent.todo,
-    added.structuredContent.todo,
+      .structuredContent,
+    { saved: true, revision: added.structuredContent.revision, external_link_ids: [externalId] },
   );
+  const addedRead = await call("context_project", { action: "read", selector: metadataProject.id });
   for (const changes of [
     { external_links: { add: [{ url: "file:///secret", label: "bad", kind: "reference" }] } },
     {
@@ -1226,7 +1264,7 @@ try {
           view: "full",
         })
       ).structuredContent.todo,
-      added.structuredContent.todo,
+      addedRead.structuredContent.todo,
     );
   }
   assert.equal(
@@ -1249,7 +1287,7 @@ try {
     _session_id: "metadata",
   });
   assert.equal(observed.isError, undefined);
-  assert.equal(observed.structuredContent.todo.status, "in_progress");
+  assert.equal(observed.structuredContent.status, undefined);
   const freshObserved = await call("context_project", {
     action: "read",
     selector: metadataProject.id,
@@ -1274,8 +1312,66 @@ try {
     [],
   );
 
+  // Controlled synthetic graph; the actual stdio checkpoint/encoder stays real.
+  const receiptOwner = await call("context_project", {
+    action: "create",
+    title: "DO_NOT_ECHO_OWNER",
+    outcome: "Complete effects",
+  });
+  withWrite(store, (db) => {
+    for (let i = 0; i < 200; i++) {
+      const dependent = createTodo("project", "DO_NOT_ECHO_DEPENDENT", "Synthetic fanout");
+      dependent.depends_on = [receiptOwner.structuredContent.id];
+      insertOwner(db, dependent);
+    }
+  });
+  const fanout = await call("context_project", {
+    action: "update",
+    id: receiptOwner.structuredContent.id,
+    revision: 1,
+    key: "fanout",
+    changes: { status: "canceled" },
+  });
+  assert.ok(fanout.content[0].text.length > 45000);
+  assert.equal(fanout.structuredContent.affected_dependents.length, 200);
+  assert.ok(
+    fanout.structuredContent.affected_dependents.every(
+      (row) => row.review_required && row.waiting_on[0].status === "canceled",
+    ),
+  );
+  assert.doesNotMatch(fanout.content[0].text, /DO_NOT_ECHO/);
+  await call("context_session", {
+    action: "attach",
+    selector: receiptOwner.structuredContent.id,
+    _session_id: "receipt-approval",
+  });
+  const approvalAck = {
+    action: "acknowledge",
+    id: receiptOwner.structuredContent.id,
+    reason: "needs_approval",
+    explanation: "SYNTHETIC_PENDING_QUESTION",
+    _session_id: "receipt-approval",
+  };
+  const needsApproval = await call("context_session", approvalAck);
+  assert.deepEqual(needsApproval.structuredContent, { acknowledged: true });
+  const approvalRead = await call("context_project", {
+    action: "read",
+    selector: receiptOwner.structuredContent.id,
+  });
+  assert.equal(approvalRead.structuredContent.todo.revision, 3);
+  assert.equal(
+    approvalRead.structuredContent.todo.open_questions[0].text,
+    "Awaiting approval: SYNTHETIC_PENDING_QUESTION",
+  );
+  await call("context_session", approvalAck);
+  assert.equal(
+    (await call("context_project", { action: "read", selector: receiptOwner.structuredContent.id }))
+      .structuredContent.todo.revision,
+    3,
+  );
+
   console.log(
-    "PASS: Stdio MCP server integration tests (all eight tools invoked, schema validation, anchored edits, parallel _session_id isolation, cross-host MCP isolation, AGY transcript recap)",
+    "PASS: Stdio MCP server integration tests (all seven tools invoked, schema validation, anchored edits, parallel _session_id isolation, cross-host MCP isolation, AGY transcript recap)",
   );
 } finally {
   await client.close().catch(() => {});

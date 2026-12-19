@@ -63,7 +63,16 @@ export function validateDocumentInput(input: unknown): asserts input is Record<s
   validateSchema(toolSchemas.context_document, input);
   const value = input as Record<string, any>;
   const fields: Record<string, string[]> = {
-    read: ["id", "artifact_id", "expected_version", "offset", "limit", "start_line", "end_line"],
+    read: [
+      "tool",
+      "id",
+      "artifact_id",
+      "expected_version",
+      "offset",
+      "limit",
+      "start_line",
+      "end_line",
+    ],
     save: [
       "id",
       "revision",

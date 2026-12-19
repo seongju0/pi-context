@@ -1,8 +1,8 @@
 # Testing Context
 
-Prefer end-to-end behavior scenarios over a collection of small unit tests. Start at the interface a real caller uses, keep internal collaborators real, and follow the operation through to its observable result and persisted state. Extend an existing scenario before adding another file or harness.
+Start where a caller starts. Follow the request through real collaborators to the result and persisted state. Extend an existing scenario before adding a harness.
 
-For Context, the useful boundary is usually a complete library operation, an MCP conversation over stdio, or the Pi extension loaded through the real SDK. A test does not need a browser or a live model to prove those contracts. Be explicit about the boundary: an SDK-driven Pi scenario is not proof of the full interactive app, and a hook subprocess test is not proof of every Antigravity host.
+A library call, stdio conversation or SDK session can prove a contract without a live model. It can't prove every host UI or what an agent will decide.
 
 ## Run the checks
 
@@ -27,15 +27,19 @@ Without that SDK, `npm test` and `npm run check` visibly skip the Pi suites; `np
 
 Tests create disposable stores, session files, and transcripts under temporary directories. Keep test targets explicit, close subprocesses and remove owned fixtures in `finally`, and never point a regression test at a user's database, journals, or installed configuration. Live host checks and external-service effects require their own authorization.
 
-### API4 and repeated-compaction acceptance boundary
+### API6 and repeated-compaction acceptance boundary
 
-Exactly eight executable tools share action-specific validation: project/document reads reject mutation fields; grouped knowledge admits 12000-character content pages while list/history stay at 50. See [core compatibility](../src/core/README.md#compatibility-and-activation) for the separate tool, store and orientation versions. Existing Pi loader and MCP stdio journeys follow regenerated read targets and continuations, preserve retry-before-UI/consent behavior, and keep fixed-grant workers read-only. Removed names are recognized only by read-only historical analytics, including shared-name historical actions.
-
-The real `createAgentSession` synthetic-provider journey changes a fictional rule in both Brief and topic, performs two successful native compactions with different summaries, reopens the saved journal/resource loader between cycles, and retrieves the current topic at its new pin. Document saves alone leave reconciliation pending; explicit truthful acknowledgement clears it and survives reopen. Native failed/aborted/split-turn/overflow/priority/deduplication checks remain. The synthetic provider proves transport, tools and persistence—not generative reasoning, semantic coherence, live adoption or lossless continuity. Paid semantic acceptance and real project curation are separate, unrun work.
+- **Tools:** Exercise the [seven current tools](../src/core/README.md#compatibility-and-activation). Reject mutation fields on reads. Check knowledge content pages (12,000 characters), list/history limits (50), retry before consent UI and fixed read-only grants. Retired names belong to analytics only.
+- **Continuity:** The real `createAgentSession` journey uses a synthetic provider. It changes a rule in the Brief and topic, compacts twice with different summaries, reopens between cycles and reads the new pin. Saves leave reconciliation pending; truthful acknowledgement survives reopen.
+- **Limits:** Keep failure, abort, split-turn, overflow, priority and deduplication coverage. This proves transport and persistence, not lossless recall or live adoption.
 
 ### Brief/index acceptance boundary
 
-Current-runtime scenarios target schema4/Project5 and context_model3, not legacy findings/decision writers. Extend the existing SDK/stdio journeys for exact Brief body and complete Markdown (including late content beyond 45000 characters), flat artifact receipts, strict update pins, scalar native outcome consent, replay-before-preview at the question cap, retired/stale calls without UI, historical journal refresh and current-only worker grants despite retained old revisions. Usage checks distinguish old historical envelopes from new brief/index/grounding attribution and unknown capture from known zero. Migration fixtures belong to frozen offline codecs, followed by the explicit migration chain—not monkeypatched live compatibility. These synthetic checks prove neither model semantic adherence nor live adoption.
+Extend the SDK and stdio journeys for schema4/Project5 and orientation model 3:
+
+- Check exact Brief text beyond 45,000 characters, reusable read targets, strict pins and receipt parity.
+- Cover outcome consent, exact replay at the question cap, stale or retired calls without UI, old journal refresh and current-only grants.
+- Distinguish legacy envelopes from current source attribution and unknown usage from zero. Exercise migrations through frozen offline codecs, not patched runtime readers.
 
 ## Choose the existing owner
 

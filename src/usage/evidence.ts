@@ -13,6 +13,7 @@ const operations: Record<string, readonly string[]> = Object.fromEntries(
 const historical: Record<string, string[]> = {
   context: ["status", "list", "search", "read", "attach", "refresh", "detach"],
   context_project: ["status", "list", "search", "get", "create", "resume", "refresh", "leave"],
+  context_discovery: ["list", "search"],
   context_project_record: [],
   context_project_checkpoint: [],
   context_project_tighten: [],
