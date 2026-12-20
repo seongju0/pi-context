@@ -114,7 +114,18 @@ export function validateDocumentInput(input: unknown): asserts input is Record<s
   );
 }
 
-export function validateSessionInput(input: unknown): asserts input is Record<string, any> {
+export type SessionAcknowledgement = {
+  action: "acknowledge";
+  id: string;
+  reason: "needs_approval" | "no_change";
+  explanation: string;
+};
+type SessionInput =
+  | { action: "status" | "refresh" | "detach" }
+  | { action: "attach"; selector: string }
+  | SessionAcknowledgement;
+
+export function validateSessionInput(input: unknown): asserts input is SessionInput {
   validateSchema(toolSchemas.context_session, input);
   const value = input as Record<string, any>;
   const fields =

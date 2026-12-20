@@ -38,7 +38,7 @@ Extend the Pi SDK journeys for schema4/Project5 and orientation model 3:
 
 - Check exact Brief text beyond 45,000 characters, reusable read targets, strict pins and receipt parity.
 - Cover outcome consent, exact replay at the question cap, stale or retired calls without UI, old journal refresh and current-only grants.
-- Distinguish legacy envelopes from current source attribution and unknown usage from zero. Exercise migrations through frozen offline codecs, not patched runtime readers.
+- Distinguish legacy envelopes from current source attribution and unknown usage from zero. Seed imported data directly in synthetic schema 4 stores. Exercise current readers against read-only archives, historical version tokens and retained bytes.
 
 ## Choose the existing owner
 

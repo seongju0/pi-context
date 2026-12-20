@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { open, opendir, realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
+import { historicalOwner, historicalActions } from "./historical.ts";
 import { toolSchemas } from "../core/shared/schemas.ts";
 
 // Read-only analytics vocabulary: never registers executable aliases or rewrites history.
@@ -10,19 +11,7 @@ const operations: Record<string, readonly string[]> = Object.fromEntries(
     (schema.properties as Native).action?.enum ?? [],
   ]),
 );
-const historical: Record<string, string[]> = {
-  context: ["status", "list", "search", "read", "attach", "refresh", "detach"],
-  context_project: ["status", "list", "search", "get", "create", "resume", "refresh", "leave"],
-  context_discovery: ["list", "search"],
-  context_project_record: [],
-  context_project_checkpoint: [],
-  context_project_tighten: [],
-  context_project_ack: [],
-  context_project_artifact: ["read", "upsert"],
-  context_project_search: [],
-  context_project_recap: [],
-};
-for (const [name, actions] of Object.entries(historical))
+for (const [name, actions] of Object.entries(historicalActions))
   operations[name] = [...new Set([...(operations[name] ?? []), ...actions])];
 const evidenceToolNames = new Set(Object.keys(operations));
 
@@ -395,22 +384,16 @@ export function operation(
     if (uuid(v) && !owners.includes(v)) owners.push(v);
   };
   if (a) {
-    if (/^context_project_(record|checkpoint|artifact|tighten|ack)$/.test(tool)) add(a.id);
+    add(historicalOwner(tool, a));
     if (tool === "context_project") {
-      if (["get", "resume", "read"].includes(a.action)) add(a.selector);
+      if (a.action === "read") add(a.selector);
       if (["update", "read_question"].includes(a.action)) add(a.id);
     }
-    if (["context_project_search", "context_search"].includes(tool)) add(a.selector);
+    if (tool === "context_search") add(a.selector);
     if (tool === "context_document") add(a.id);
     if (tool === "context_session") {
       if (a.action === "attach") add(a.selector);
       if (a.action === "acknowledge") add(a.id);
-    }
-    if (tool === "context_discovery" && a.action === "search") add(a.scope_project_id);
-    if (tool === "context") {
-      if (a.action === "attach" || (a.action === "read" && a.kind === "project")) add(a.selector);
-      if (a.action === "search") add(a.scope_project_id);
-      // `id` identifies knowledge, never a project (see validateContextInput).
     }
     if (tool === "context_link") {
       add(a.project_id);

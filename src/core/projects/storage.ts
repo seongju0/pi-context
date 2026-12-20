@@ -3,7 +3,8 @@
  * and transactional project CRUD (`create`, `list`, `locate`, `mutate`, `checkpoint`).
  */
 import { createHash } from "node:crypto";
-import { externalUrl, rejectRetiredLinear } from "./external-links.ts";
+import { externalUrl } from "./external-links.ts";
+import { rejectRetiredLinear, rejectRetiredProject4Changes } from "./retired-inputs.ts";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -20,7 +21,6 @@ import {
 import {
   applyChanges,
   createTodo,
-  rejectRetiredProject4Changes,
   needsApproval,
   type OutcomeConsent,
   validate,
@@ -125,22 +125,8 @@ export async function create(
     signal,
   );
 }
-export type MoveInput = { id: string; parent: string; revision: number };
-export async function prepareMove(_root: string, _input: MoveInput): Promise<never> {
-  throw new Error(
-    "Project nesting/move is retired; use context_link to associate independent projects",
-  );
-}
-export async function move(
-  _root: string,
-  _input: MoveInput,
-  _signal?: AbortSignal,
-): Promise<never> {
-  throw new Error(
-    "Project nesting/move is retired; use context_link to associate independent projects",
-  );
-}
-function saveUpdate(db: DatabaseSync, rows: Located[], item: Located, _activity: boolean) {
+export { move, prepareMove, type MoveInput } from "./retired-inputs.ts";
+function saveUpdate(db: DatabaseSync, rows: Located[], item: Located) {
   updateOwner(db, item);
   return { ...effects(rows, item), updated_parent: undefined };
 }
@@ -208,7 +194,7 @@ export async function mutate(
       validateTransition(item, updated, nextRows);
       next.revision++;
       next.updated_at = new Date().toISOString();
-      return saveUpdate(db, nextRows, updated, activity);
+      return saveUpdate(db, nextRows, updated);
     },
     signal,
   );
@@ -282,7 +268,7 @@ export async function checkpoint(
         base_revision: item.todo.revision,
       };
       validate(next);
-      return saveUpdate(db, nextRows, updated, activity);
+      return saveUpdate(db, nextRows, updated);
     },
     signal,
   );

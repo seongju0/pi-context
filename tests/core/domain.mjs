@@ -1,4 +1,4 @@
-// Current schema3/Project4 domain and explicit frozen schema2 migration proof. All state is synthetic and private before any source import.
+// Current schema4/Project5 domain, including readers of already-migrated data. All state is synthetic and private before any source import.
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, existsSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,10 +21,7 @@ const { literalBlock, renderOrientationMarkdown, renderRecapMarkdown } =
   await import("../../src/core/projects/brief.ts");
 const knowledge = await import("../../src/core/projects/project-search.ts");
 const records = await import("../../src/core/projects/records.ts");
-const { project3Fixture } = await import("./fixtures/project3.mjs");
-const migrations = await import("../../src/core/shared/migrations.ts");
-const memory = await import("../../src/core/shared/project-memory-migration.ts");
-const frozen4 = await import("../../src/core/projects/legacy-project4.ts");
+const { migratedStore, oldChanges } = await import("./fixtures/domain.mjs");
 const documents = await import("../../src/core/projects/documents.ts");
 const { checkpointReceipt, artifactUpsertReceipt, validateArtifactUpsertParams } =
   await import("../../src/core/shared/receipts.ts");
@@ -114,157 +111,14 @@ const authority = {
   session_id: "synthetic-session",
   approval_evidence: "Synthetic test scoped maintenance request",
 };
-function sourceProject(type, title, outcome) {
-  const now = "2025-01-01T00:00:00.000Z";
-  return {
-    version: 4,
-    id: randomUUID(),
-    type: "project",
-    title,
-    outcome,
-    status: "todo",
-    revision: 1,
-    created_at: now,
-    updated_at: now,
-    context_refs: [],
-    external_links: [],
-    current_state: { evidence: [] },
-    decisions: [],
-    open_questions: [],
-    depends_on: [],
-    references: [],
-    artifacts: [],
-  };
-}
 async function fixture(name) {
   const root = join(scratch, name);
-  mkdirSync(root);
-  const parent = sourceProject("project", "Synthetic parent", "Legacy goal");
-  const child = sourceProject("simple", "Synthetic child", "Child goal");
-  const sibling = sourceProject("simple", "Synthetic sibling", "Sibling goal");
-  const external = sourceProject("simple", "Synthetic external", "Other goal");
-  sibling.depends_on = [child.id];
-  child.revision = 7;
-  child.current_state.evidence = [{ id: randomUUID(), text: "evidence exact text" }];
-  child.last_checkpoint = {
-    key: "historical",
-    digest: "f".repeat(64),
-    session_id: "old",
-    at: child.created_at,
-  };
-  parent.current_state.evidence = [{ id: randomUUID(), text: "source-grounding-needle" }];
-  const scoped = {
-    id: randomUUID(),
-    title: "Child-only design",
-    kind: "design",
-    path: "",
-    description: "scoped-doc-needle",
-    lifecycle: "current",
-    required: true,
-    applies_to: [child.id],
-  };
-  scoped.path = `artifacts/${scoped.id}-2.md`;
-  const wide = {
-    id: randomUUID(),
-    title: "Ownerwide research",
-    kind: "research",
-    path: "",
-    description: "wide-doc-needle",
-    lifecycle: "current",
-    required: true,
-    applies_to: [],
-  };
-  wide.path = `artifacts/${wide.id}-3.md`;
-  parent.artifacts = [scoped, wide];
-  const historical = `artifacts/${wide.id}-1.md`;
-  const bytes = Buffer.from([0x00, 0xff, 0x41, 0x0a]);
-  const db = new DatabaseSync(join(root, "context.sqlite"));
-  db.exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; BEGIN IMMEDIATE");
-  db.exec(frozen4.schema3);
-  for (const [key, value] of [
-    ["application", "pi-todo"],
-    ["context_model", "4"],
-    ["origin", "synthetic-origin"],
-    ["source_fingerprint", "old-fingerprint"],
-  ])
-    db.prepare("INSERT INTO store_metadata VALUES(?,?)").run(key, value);
-  db.exec("PRAGMA user_version=3");
-  // Already-migrated schema2 data: read-only provenance and explicit one-hop references.
-  parent.legacy = { type: "project" };
-  for (const project of [child, sibling]) {
-    project.legacy = { type: "simple", parent_id: parent.id };
-    project.context_refs.push({
-      id: randomUUID(),
-      kind: "project-grounding",
-      source_project_id: parent.id,
-      reason: "Former parent working context",
-      origin: { type: "schema1-parent", parent_id: parent.id },
-    });
-    links.insertLink(db, {
-      id: randomUUID(),
-      revision: 1,
-      from_kind: "project",
-      from_id: project.id,
-      to_kind: "project",
-      to_id: parent.id,
-      relation: "contributes-to",
-      reason: "Former parent association",
-      active: true,
-      created_at: project.created_at,
-      updated_at: project.updated_at,
-      origin: { type: "schema1-parent", parent_id: parent.id },
-    });
-  }
-  for (const [project, artifact] of [
-    [parent, wide],
-    [child, scoped],
-    [child, wide],
-    [sibling, wide],
-  ]) {
-    project.context_refs.push({
-      id: randomUUID(),
-      kind: "artifact",
-      source_owner_id: parent.id,
-      artifact_id: artifact.id,
-      follow: "current",
-      requirement: "source",
-      reason: "Materialized legacy artifact audience",
-      origin: { type: "schema1-artifact", owner_id: parent.id },
-    });
-  }
-  for (const project of [parent, child, sibling, external])
-    db.prepare("INSERT INTO owners VALUES(?,?)").run(
-      project.id,
-      JSON.stringify(frozen4.validateProject4(project)),
-    );
-  for (const [version, body] of [
-    [scoped.path, Buffer.from("child required body\n")],
-    [wide.path, Buffer.from("wide required body\n")],
-    [historical, Buffer.from("old committed body\n")],
-  ])
-    db.prepare("INSERT INTO artifact_revisions VALUES(?,?,?)").run(parent.id, version, body);
-  db.prepare("INSERT INTO retained_legacy_files VALUES(?,?,?)").run(
-    parent.id,
-    "artifacts/unknown.bin",
-    bytes,
-  );
-  db.exec("COMMIT");
-  db.close();
-  await memory.applyProjectMemory(root, join(scratch, name + "-preimage.sqlite"));
-  const current = new DatabaseSync(join(root, "context.sqlite"));
+  const { db, ids, ...sources } = migratedStore(root);
   const rows = await storage.list(root);
-  return {
-    root,
-    db: current,
-    parent: rows.find((row) => row.todo.id === parent.id).todo,
-    child: rows.find((row) => row.todo.id === child.id).todo,
-    sibling: rows.find((row) => row.todo.id === sibling.id).todo,
-    external: rows.find((row) => row.todo.id === external.id).todo,
-    scoped,
-    wide,
-    historical,
-    bytes,
-  };
+  const located = Object.fromEntries(
+    Object.entries(ids).map(([key, { id }]) => [key, rows.find((row) => row.todo.id === id).todo]),
+  );
+  return { root, db, ...located, ...sources };
 }
 function definitions(db) {
   return db
@@ -349,231 +203,32 @@ try {
     /abort/i,
   );
   wal.close();
-  // Explicit all-owner cutover preserves history, receipts and old prevalidated connections.
-  const migrationFile = join(scratch, "migration", "context.sqlite");
-  const oldFixture = project3Fixture(migrationFile);
-  const preimage = join(scratch, "preimage.sqlite");
-  const oldFingerprint = migrations.logicalFingerprint(oldFixture.db);
-  assert.equal(migrations.inspectExternalLinks(migrationFile).owners, 4);
-  await assert.rejects(storage.list(migrationFile), /explicit/);
-  // Mismatch and injected abort both roll back without schema or value changes.
-  assert.throws(() => migrations.upgradeSchema2InTransaction(oldFixture.db, "bad"), /fingerprint/);
-  assert.equal(migrations.logicalFingerprint(oldFixture.db), oldFingerprint);
-  const abort = new AbortController();
-  abort.abort();
-  assert.throws(
-    () => migrations.upgradeSchema2InTransaction(oldFixture.db, oldFingerprint, abort.signal),
-    /abort/i,
-  );
-  assert.equal(migrations.logicalFingerprint(oldFixture.db), oldFingerprint);
-  let cancellationChecks = 0;
-  assert.throws(
-    () =>
-      migrations.upgradeSchema2InTransaction(oldFixture.db, oldFingerprint, {
-        throwIfAborted() {
-          if (++cancellationChecks === 2) throw new Error("Injected cancellation before commit");
-        },
-      }),
-    /Injected cancellation/,
-  );
-  assert.equal(cancellationChecks, 2);
-  assert.equal(migrations.logicalFingerprint(oldFixture.db), oldFingerprint);
-  assert.equal(oldFixture.db.prepare("PRAGMA user_version").get().user_version, 2);
-  assert.equal(oldFixture.db.prepare("PRAGMA foreign_keys").get().foreign_keys, 1);
-  const historyTables = [
-    "artifact_revisions",
-    "retained_legacy_files",
-    "knowledge_entries",
-    "knowledge_revisions",
-    "context_links",
-    "context_link_revisions",
-    "context_operations",
-  ];
-  const rawHistory = () =>
-    historyTables.map((table) => [
-      table,
-      oldFixture.db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all(),
-    ]);
-  const historyBefore = rawHistory();
-  const migrationResult = await migrations.applyExternalLinksMigration(migrationFile, preimage);
-  assert.deepEqual(rawHistory(), historyBefore);
-  assert.equal(migrationResult.verified, true);
-  assert.equal(migrations.verifyExternalLinksMigration(migrationFile, preimage).owners, 4);
-  await memory.applyProjectMemory(migrationFile, join(scratch, "memory-preimage.sqlite"));
-  const migratedRows = await storage.list(migrationFile);
-  assert.equal(migratedRows.length, 4);
-  for (const source of oldFixture.projects) {
-    const migrated = migratedRows.find((row) => row.todo.id === source.id).todo;
-    const { linear } = source;
-    const { external_links } = migrated;
-    const archived = JSON.parse(
-      await artifacts.readArtifact(
-        migrationFile,
-        migratedRows.find((row) => row.todo.id === source.id),
-        migratedRows
-          .find((row) => row.todo.id === source.id)
-          .documents.find((doc) => doc.role === "archive").id,
-      ),
-    );
-    assert.equal(archived.version, 4);
-    assert.deepEqual(archived.current_state, source.current_state);
-    assert.equal(migrated.revision, source.revision + 1);
-    assert.equal(migrated.outcome_approval, undefined);
-    assert.equal(external_links.length, linear ? 1 : 0);
-    if (linear) {
-      assert.equal(external_links[0].url, linear.url);
-      assert.equal(external_links[0].coverage, linear.coverage);
-      assert.equal(external_links[0].kind, "tracking");
-      assert.equal(external_links[0].label, `Linear ${new URL(linear.url).pathname.split("/")[3]}`);
-      assert.equal(external_links[0].observation?.status, linear.status);
-      assert.equal(external_links[0].observation?.status_type, linear.status_type);
-      assert.equal(external_links[0].observation?.observed_at, linear.refreshed_at);
-    }
-  }
+  // Already-migrated data stays readable; retired inputs are rejected even as accepted retries.
+  const f = await fixture("current");
   assert.equal(
-    (await storage.locate(migrationFile, oldFixture.oldChanges.linear.url)).todo.id,
-    oldFixture.projects[0].id,
+    (await storage.locate(f.root, "https://linear.app/example/issue/EX-1/preserved")).todo.id,
+    f.tracked.id,
   );
-  const migratedBundle = await session.resumeBundle(migrationFile, oldFixture.projects[1].id);
-  assert.equal(migratedBundle.document_index[0].version, oldFixture.path);
-  assert.equal(
-    (
-      await artifacts.readArtifactPage(
-        migrationFile,
-        await storage.locate(migrationFile, oldFixture.projects[0].id),
-        oldFixture.artifactId,
-        0,
-        12000,
-        oldFixture.path,
-      )
-    ).body,
-    "frozen body\n",
-  );
-  const replayBefore = migrations.logicalFingerprint(oldFixture.db);
+  const beforeRetired = snapshot(f.db);
   await assert.rejects(
-    storage.checkpoint(
-      migrationFile,
-      oldFixture.projects[0].id,
-      6,
-      oldFixture.oldChanges,
-      "old-accepted",
-      "old-session",
-    ),
+    storage.checkpoint(f.root, f.tracked.id, 2, oldChanges, "old-accepted", "old-session"),
     /linear is retired/,
   );
-  assert.equal(migrations.logicalFingerprint(oldFixture.db), replayBefore);
-  await assert.rejects(
-    migrations.applyExternalLinksMigration(migrationFile, join(scratch, "must-not-reserve.sqlite")),
-    /schema|source/i,
-  );
-  assert(!existsSync(join(scratch, "must-not-reserve.sqlite")));
-  // A stale prevalidated old connection can still write a non-owner table: cutover must drain it.
-  oldFixture.db
-    .prepare("INSERT INTO retained_legacy_files VALUES(?,?,?)")
-    .run(oldFixture.projects[0].id, "post-cutover.bin", Buffer.from([1]));
-  await assert.rejects(
-    () => memory.verifyProjectMemory(migrationFile, join(scratch, "memory-preimage.sqlite")),
-    /history|retained|preserv/i,
-  );
-  oldFixture.db.close();
-
-  // A legal old URL over 2000 characters blocks preflight, reports IDs not URLs, leaves all rows intact.
-  const oversizedFile = join(scratch, "oversized", "todo.sqlite");
-  const oversized = project3Fixture(oversizedFile);
-  oversized.projects[0].linear.url += "x".repeat(2100);
-  oversized.db
-    .prepare("UPDATE owners SET document=? WHERE id=?")
-    .run(JSON.stringify(oversized.projects[0]), oversized.projects[0].id);
-  const oversizedBefore = migrations.logicalFingerprint(oversized.db);
-  assert.throws(
-    () => migrations.inspectExternalLinks(oversizedFile),
-    (error) =>
-      error.message.includes(oversized.projects[0].id) && !error.message.includes("https://"),
-  );
-  await assert.rejects(
-    migrations.applyExternalLinksMigration(oversizedFile, join(scratch, "oversized-backup.sqlite")),
-    /2000-character/,
-  );
-  assert.equal(migrations.logicalFingerprint(oversized.db), oversizedBefore);
-  assert(!existsSync(join(scratch, "oversized-backup.sqlite")));
-  oversized.db.close();
-
-  // Source semantic/FK/current-pointer failures block the whole cutover before reserving backup.
-  for (const defect of ["unknown-field", "foreign-key", "missing-pointer"]) {
-    const file = join(scratch, defect, "context.sqlite");
-    const invalid = project3Fixture(file);
-    invalid.db.exec("PRAGMA foreign_keys=OFF");
-    if (defect === "unknown-field")
-      invalid.db
-        .prepare("UPDATE owners SET document=json_set(document,'$.unknown',1) WHERE id=?")
-        .run(invalid.projects[0].id);
-    if (defect === "foreign-key")
-      invalid.db
-        .prepare("INSERT INTO retained_legacy_files VALUES(?,?,?)")
-        .run(randomUUID(), "orphan", Buffer.from([0]));
-    if (defect === "missing-pointer")
-      invalid.db.prepare("DELETE FROM artifact_revisions WHERE version=?").run(invalid.path);
-    const before = migrations.logicalFingerprint(invalid.db);
-    const backup = join(scratch, defect + "-backup.sqlite");
-    await assert.rejects(migrations.applyExternalLinksMigration(file, backup));
-    assert.equal(migrations.logicalFingerprint(invalid.db), before);
-    assert(!existsSync(backup));
-    invalid.db.close();
-  }
-  // Every legal old snapshot-field/date absence is losslessly converted without inventing freshness.
-  const snapshotsFile = join(scratch, "snapshot-variants", "context.sqlite");
-  const snapshots = project3Fixture(snapshotsFile);
-  const variants = [];
-  for (let mask = 0; mask < 8; mask++) {
-    const project = structuredClone(snapshots.projects[0]);
-    project.id = `77777777-7777-7777-7777-${String(mask).padStart(12, "0")}`;
-    project.artifacts = [];
-    project.linear = {
-      url: `https://linear.app/example/issue/SNAP-${mask + 1}/snapshot`,
-      coverage: mask % 2 ? "whole" : "partial",
-      ...(mask & 1 ? { status: "Opaque status" } : {}),
-      ...(mask & 2 ? { status_type: "Opaque type" } : {}),
-      ...(mask & 4 ? { refreshed_at: mask === 4 ? "2020-01-01" : "2020-01-01T00:00:00Z" } : {}),
-    };
-    snapshots.db.prepare("INSERT INTO owners VALUES(?,?)").run(project.id, JSON.stringify(project));
-    variants.push(project);
-  }
-  await migrations.applyExternalLinksMigration(
-    snapshotsFile,
-    join(scratch, "snapshot-preimage.sqlite"),
-  );
-  await memory.applyProjectMemory(snapshotsFile, join(scratch, "snapshot-memory-preimage.sqlite"));
-  for (const original of variants) {
-    const current = (await storage.locate(snapshotsFile, original.id)).todo.external_links[0];
-    const expected = {
-      ...(original.linear.status !== undefined ? { status: original.linear.status } : {}),
-      ...(original.linear.status_type !== undefined
-        ? { status_type: original.linear.status_type }
-        : {}),
-      ...(original.linear.refreshed_at !== undefined
-        ? { observed_at: original.linear.refreshed_at }
-        : {}),
-    };
-    assert.deepEqual(current.observation, Object.keys(expected).length ? expected : undefined);
-  }
+  assert.equal(snapshot(f.db), beforeRetired);
   // Date-only historical freshness stays readable and survives unrelated metadata edits.
-  const historical = await storage.locate(snapshotsFile, variants[4].id);
-  const historicalLink = historical.todo.external_links[0];
+  const historicalLink = f.tracked.external_links[0];
   const relabeled = await storage.checkpoint(
-    snapshotsFile,
-    historical.todo.id,
-    historical.todo.revision,
+    f.root,
+    f.tracked.id,
+    f.tracked.revision,
     { external_links: { update: [{ id: historicalLink.id, label: "Historical snapshot" }] } },
     "relabel-historical",
     "synthetic-session",
   );
   assert.equal(relabeled.todo.external_links[0].observation.observed_at, "2020-01-01");
-  snapshots.db.close();
-
-  const f = await fixture("current");
   const before = snapshot(f.db);
   const rows = await storage.list(f.root);
-  assert.equal(rows.length, 4);
+  assert.equal(rows.length, 5);
   const childBundle = await session.resumeBundle(f.root, f.child.id);
   assert.equal(childBundle.context_model, 3);
   assert.equal(childBundle.brief.body.includes("evidence exact text"), true);
@@ -675,9 +330,6 @@ try {
   for (const text of [hostile, "entry residual", "Bounded, not proof", "No fresh verification"])
     assert(recapText.includes(text));
   assert.equal(snapshot(f.db), before, "orientation/search/render/recap are read-only");
-  const fresh = join(scratch, "fresh");
-  await storage.create(fresh, "simple", "Independent", "Goal");
-  database.withRead(fresh, (db) => assert.deepEqual(definitions(f.db), definitions(db)));
   // New-model caller flow: intrinsic Brief, strict partial writes, SQL/ref atomicity and consent.
   {
     const root = join(scratch, "document-flow");
@@ -2106,9 +1758,22 @@ try {
     Buffer.from("Updated current source body\n"),
   );
   f.db.exec("PRAGMA foreign_keys=ON");
+  // Earlier committed revisions and unmatched retained bytes survive later current writes.
+  assert.equal(
+    documents.documentBytes(f.db, f.parent.id, f.wide.id, f.historical).toString(),
+    "old committed body\n",
+  );
+  assert.deepEqual(
+    Buffer.from(
+      f.db
+        .prepare("SELECT body FROM retained_legacy_files WHERE owner_id=? AND relative_path=?")
+        .get(f.parent.id, "artifacts/unknown.bin").body,
+    ),
+    f.bytes,
+  );
   f.db.close();
   console.log(
-    "PASS: Project5/schema4 domain, frozen schema2 all-owner migration, existing-only reads, archive/provenance, DAG, direct scope, replay and rollback",
+    "PASS: Project5/schema4 domain, migrated-data readers, existing-only reads, archive/provenance, DAG, direct scope, replay and rollback",
   );
 } finally {
   rmSync(scratch, { recursive: true, force: true });

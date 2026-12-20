@@ -128,7 +128,7 @@ Don't convert bytes to tokens, count unresolved copies as unique work, attribute
 
 ## Module navigation
 
-[CLI](cli.ts) validates and dispatches. [Evidence](evidence.ts) bounds reads and verifies pins. [Pi](pi.ts) interprets native records. [Continuity](continuity.ts) groups scoped observations and links document activity.
+[CLI](cli.ts) validates and dispatches. [Evidence](evidence.ts) bounds reads and verifies pins. [Pi](pi.ts) interprets native records. The [historical adapter](historical.ts) recognizes old tool names, owner fields and saved source keys without making them callable. [Continuity](continuity.ts) groups scoped observations and links document activity.
 
 ## Verification
 

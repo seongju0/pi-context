@@ -1,49 +1,28 @@
 import assert from "node:assert/strict";
-import {
-  existsSync,
-  mkdtempSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-  rmSync,
-  symlinkSync,
-  statSync,
-} from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { configuredRoot, create, list } from "../../src/core/projects/storage.ts";
+import { configuredRoot, create, list, checkpoint } from "../../src/core/projects/storage.ts";
 import { saveArtifact, readArtifactPage } from "../../src/core/projects/artifacts.ts";
-import { checkpoint } from "../../src/core/projects/storage.ts";
 import { resumeBundle } from "../../src/core/projects/session.ts";
-import {
-  inspectProjectMemory,
-  applyProjectMemory,
-  verifyProjectMemory,
-  upgradeProjectMemoryInTransaction,
-} from "../../src/core/shared/project-memory-migration.ts";
-import { logicalFingerprint } from "../../src/core/shared/migrations.ts";
+import { knowledgeOperation } from "../../src/core/knowledge/library.ts";
 import {
   prepareArtifactDelegation,
   readDelegatedArtifactPage,
 } from "../../src/core/projects/delegation.ts";
 import {
   defaultDatabaseFile,
+  initialize,
+  readRows,
   resolveStorePaths,
+  validateDatabase,
   withExistingRead,
 } from "../../src/core/shared/database.ts";
-import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { project3Fixture, project4MemoryFixture } from "./fixtures/project3.mjs";
-import { inspectExternalLinks } from "../../src/core/shared/migrations.ts";
+import { capacityFixture } from "./fixtures/capacity.mjs";
 import { guidance } from "../../src/core/shared/guidance.ts";
-import { randomUUID, createHash } from "node:crypto";
-const intrinsicHash = (input) => {
-  const h = createHash("sha256").update(input).digest("hex").slice(0, 32);
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
-};
+import { randomUUID } from "node:crypto";
 import {
-  documentSchema,
   insertDocument,
   insertDocumentRevision,
   updateDocument,
@@ -53,11 +32,6 @@ import {
   documentDescriptor,
   nextDocumentOrdinal,
 } from "../../src/core/projects/documents.ts";
-import {
-  readProject4Rows,
-  validateProject4Database,
-  schema3,
-} from "../../src/core/projects/legacy-project4.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "context-storage-"));
 const originalEnv = {
@@ -66,27 +40,22 @@ const originalEnv = {
   PI_TODO_PATH: process.env.PI_TODO_PATH,
 };
 try {
-  // Future document-table boundary on real disposable SQLite, without changing the runtime schema.
-  // No normal runtime opens this deliberately transitional SQL fixture.
+  // Document-table constraints on a real disposable current-schema SQLite connection.
   const documentFile = join(scratch, "document-boundary.sqlite");
   const documentDb = new DatabaseSync(documentFile);
   try {
     documentDb.exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON");
-    documentDb.exec(schema3);
-    documentDb.prepare("INSERT INTO store_metadata VALUES(?,?)").run("application", "pi-todo");
-    documentDb.prepare("INSERT INTO store_metadata VALUES(?,?)").run("context_model", "4");
-    documentDb.exec("PRAGMA user_version=3");
-    validateProject4Database(documentDb);
-    assert.deepEqual(readProject4Rows(documentDb, scratch), []);
-    documentDb.exec(documentSchema);
+    initialize(documentDb, "synthetic");
+    validateDatabase(documentDb);
+    assert.deepEqual(readRows(documentDb, scratch), []);
     const owner = randomUUID(),
       otherOwner = randomUUID(),
       briefId = "ffffffff-ffff-ffff-ffff-ffffffffffff",
       topicId = "00000000-0000-0000-0000-000000000000";
-    // Owners are checked by the existing schema3 owner DDL; body identity is separate.
+    // Owners are checked by the current owner DDL; body identity is separate.
     for (const id of [owner, otherOwner]) {
       const project = {
-        version: 4,
+        version: 5,
         id,
         type: "project",
         title: "SQL fixture",
@@ -96,12 +65,8 @@ try {
         created_at: "2025-01-01T00:00:00.000Z",
         updated_at: "2025-01-01T00:00:00.000Z",
         context_refs: [],
-        current_state: { evidence: [] },
-        decisions: [],
         open_questions: [],
         depends_on: [],
-        references: [],
-        artifacts: [],
         external_links: [],
       };
       documentDb
@@ -360,391 +325,190 @@ try {
     if (marker === "todo.sqlite")
       assert.equal(readFileSync(join(historicalRoot, marker), "utf8"), "historical bytes");
   }
-  const schema1File = join(scratch, "schema1.sqlite");
-  const old = new DatabaseSync(schema1File);
-  old.exec(
-    "CREATE TABLE historical(value TEXT); INSERT INTO historical VALUES('unchanged'); PRAGMA user_version=1",
-  );
-  old.close();
-  await assert.rejects(list(schema1File), /Unsupported project database schema/);
-  const unchanged = new DatabaseSync(schema1File, { readOnly: true });
-  assert.equal(unchanged.prepare("PRAGMA user_version").get().user_version, 1);
-  assert.equal(unchanged.prepare("SELECT value FROM historical").get().value, "unchanged");
-  unchanged.close();
-
-  // Native existing-only migration CLI: explicit directory/file targeting, strict flags and private backup.
-  const cli = fileURLToPath(
-    new URL("../../src/core/cli/migrate-external-links.ts", import.meta.url),
-  );
-  const runMigration = (...args) =>
-    spawnSync(process.execPath, [cli, ...args], {
-      encoding: "utf8",
-      env: { ...process.env, CONTEXT_STORE_PATH: join(scratch, `fallback-${randomUUID()}`) },
-    });
-  for (const args of [
-    ["inspect"],
-    ["inspect", "--root", customDir, "--unknown"],
-    ["inspect", "--root", customDir, "--root", customDir],
-    ["apply", "--root", customDir, "--backup", join(scratch, "unused.sqlite")],
-    ["verify", "--root", customDir, "--backup", join(scratch, "unused.sqlite"), "--apply"],
-  ])
-    assert.notEqual(runMigration(...args).status, 0);
-  const missingMigration = join(scratch, "missing-migration");
-  assert.notEqual(runMigration("inspect", "--root", missingMigration).status, 0);
-  assert(!existsSync(missingMigration));
-  const emptyMigration = join(scratch, "empty.sqlite");
-  writeFileSync(emptyMigration, "");
-  assert.notEqual(runMigration("inspect", "--root", emptyMigration).status, 0);
-  assert.equal(readFileSync(emptyMigration).length, 0);
-  assert.notEqual(runMigration("inspect", "--root", schema1File).status, 0);
-  for (const [name, mutate] of [
+  // Older or unknown schema versions are refused unchanged, without naming retired converters.
+  for (const userVersion of [1, 2, 3, 5]) {
+    const file = join(scratch, `schema${userVersion}.sqlite`);
+    const old = new DatabaseSync(file);
+    old.exec(
+      `CREATE TABLE historical(value TEXT); INSERT INTO historical VALUES('unchanged'); PRAGMA user_version=${userVersion}`,
+    );
+    old.close();
+    for (const read of [() => list(file), async () => withExistingRead(file, () => undefined)])
+      await assert.rejects(read, (error) => {
+        assert.match(error.message, /Unsupported project database schema/);
+        assert.doesNotMatch(error.message, /migrat/i);
+        return true;
+      });
+    const unchanged = new DatabaseSync(file, { readOnly: true });
+    assert.equal(unchanged.prepare("PRAGMA user_version").get().user_version, userVersion);
+    assert.equal(unchanged.prepare("SELECT value FROM historical").get().value, "unchanged");
+    unchanged.close();
+  }
+  // A current-version store with altered objects or metadata is refused, not repaired.
+  for (const [name, mutate, message] of [
+    ["extra-table", "CREATE TABLE unexpected(id TEXT)", /schema objects/],
     [
-      "wrong-marker",
-      (db) => db.prepare("UPDATE store_metadata SET value='wrong' WHERE key='application'").run(),
+      "wrong-application",
+      "UPDATE store_metadata SET value='wrong' WHERE key='application'",
+      /Not a supported/,
     ],
-    ["tampered", (db) => db.exec("CREATE TABLE unexpected(id TEXT)")],
+    [
+      "wrong-model",
+      "UPDATE store_metadata SET value='4' WHERE key='context_model'",
+      /project model metadata/,
+    ],
   ]) {
-    const target = join(scratch, name, "context.sqlite");
-    const fixture = project3Fixture(target);
-    mutate(fixture.db);
-    fixture.db.close();
-    assert.throws(() => inspectExternalLinks(target), /Unsupported/);
-  }
-  for (const fileName of ["context.sqlite", "todo.sqlite"]) {
-    const dir = join(scratch, "cli-" + fileName + "-root");
-    const file = join(dir, fileName);
-    const fixture = project3Fixture(file);
-    fixture.db.close();
-    const target = fileName === "context.sqlite" ? dir : file;
-    // A backup is an explicit file even when its suffix is not a store locator suffix.
-    const backup = join(
-      scratch,
-      fileName === "context.sqlite" ? "preimage.backup" : "backup-" + fileName,
-    );
-    const inspected = runMigration("inspect", "--root", target);
-    assert.equal(inspected.status, 0, inspected.stderr);
-    assert.equal(JSON.parse(inspected.stdout).owners, 4);
-    assert.notEqual(
-      runMigration("apply", "--root", target, "--backup", join(dir, "unsafe.sqlite"), "--apply")
-        .status,
-      0,
-    );
-    const applied = runMigration("apply", "--root", target, "--backup", backup, "--apply");
-    assert.equal(applied.status, 0, applied.stderr);
-    assert.equal(JSON.parse(applied.stdout).verified, true);
-    const { statSync } = await import("node:fs");
-    assert.equal(statSync(backup).mode & 0o777, 0o600);
-    const intermediate = new DatabaseSync(file, { readOnly: true });
-    validateProject4Database(intermediate);
-    intermediate.close();
-    assert.equal(runMigration("verify", "--root", target, "--backup", backup).status, 0);
-    const unusedBackup = join(scratch, "unused-" + fileName);
-    assert.equal(
-      JSON.parse(
-        runMigration("apply", "--root", target, "--backup", unusedBackup, "--apply").stdout,
-      ).status,
-      "already_migrated",
-    );
-    assert(!existsSync(unusedBackup));
-    const chainBackup = join(scratch, "chain-" + fileName + ".backup");
-    await applyProjectMemory(target, chainBackup);
-    assert.equal((await list(target)).length, 4);
-    const newer = runMigration("inspect", "--root", target);
-    assert.notEqual(newer.status, 0);
-    assert.match(newer.stderr, /schema3|migrate-project-memory/);
+    const file = join(scratch, name, "context.sqlite");
+    await create(file, "project", `Tampered ${name}`, "Refused without repair");
+    const db = new DatabaseSync(file);
+    db.exec(mutate);
+    db.close();
+    await assert.rejects(list(file), message);
+    await assert.rejects(async () => withExistingRead(file, () => undefined), message);
   }
 
-  // Full-capacity schema3 -> schema4 through actual CLI, followed by ordinary readers.
-  const memoryCli = fileURLToPath(
-    new URL("../../src/core/cli/migrate-project-memory.ts", import.meta.url),
+  // Full-capacity current store: ordinary readers and writers over retained current shapes.
+  const capacityFile = join(scratch, "capacity", "context.sqlite");
+  const fx = capacityFixture(capacityFile);
+  const rows = await list(capacityFile);
+  assert.equal(rows.length, 301);
+  const main = rows.find((row) => row.todo.id === fx.main.id);
+  assert.deepEqual(main.todo, fx.main);
+  assert.equal(main.todo.context_refs.length, 500);
+  assert.equal(main.documents.length, 202);
+  assert.deepEqual(
+    main.documents.map((d) => [d.ordinal, d.role]).filter(([, role]) => role !== "topic"),
+    [
+      [0, "brief"],
+      [201, "archive"],
+    ],
   );
-  const runMemory = (...args) =>
-    spawnSync(process.execPath, [memoryCli, ...args], {
-      encoding: "utf8",
-      env: { ...process.env, CONTEXT_STORE_PATH: join(scratch, `fallback-${randomUUID()}`) },
-    });
-  const memoryFile = join(scratch, "memory-source", "context.sqlite");
-  const memory = project4MemoryFixture(memoryFile);
-  const sourceJson = String(
-    memory.db.prepare("SELECT document FROM owners WHERE id=?").get(memory.main.id).document,
+  assert.equal(main.documents[1].kind, "imported-contract");
+  assert.deepEqual(main.documents[1].applies_to, [fx.sources[0].id]);
+  assert.equal(
+    main.documents.find((d) => d.id === fx.currentAlias.id).current_version,
+    fx.historicalAliasVersion,
   );
-  assert(sourceJson.length > 100000);
-  assert.equal(memory.main.context_refs.length, 500);
-  const bodies = memory.db
-    .prepare("SELECT * FROM artifact_revisions ORDER BY owner_id,version")
-    .all();
-  const protectedNames = [
-    "knowledge_entries",
-    "knowledge_revisions",
-    "context_links",
-    "context_link_revisions",
-    "context_operations",
-  ];
-  const protectedHash = logicalFingerprint(memory.db, protectedNames);
-  const historicalOrigin = JSON.parse(
-    memory.db
-      .prepare("SELECT document FROM knowledge_revisions WHERE entry_id=? AND revision=2")
-      .get(memory.knowledgeId).document,
-  ).provenance.origin;
-  assert.deepEqual(historicalOrigin, {
-    project_id: memory.main.id,
-    artifact_id: memory.historicalTopic.id,
-    artifact_version: memory.historicalAliasVersion,
-  });
-  assert(
-    historicalOrigin.artifact_version.startsWith(`artifacts/${historicalOrigin.artifact_id}-`),
+  assert.equal(
+    main.documents.find((d) => d.id === fx.historicalTopic.id).current_version,
+    fx.historicalTopic.current_version,
   );
-  assert(memory.main.artifacts.some((a) => a.id === historicalOrigin.artifact_id));
-  assert.notEqual(memory.historicalTopic.path, memory.historicalAliasVersion);
-  assert.equal(memory.currentAlias.path, memory.historicalAliasVersion);
-  const historicalAliasBytes = Buffer.from(
-    memory.db
-      .prepare("SELECT body FROM artifact_revisions WHERE owner_id=? AND version=?")
-      .get(memory.main.id, memory.historicalAliasVersion).body,
-  );
-  assert.equal(memory.maxBody.length, 100001);
-  memory.db.close();
-  const memoryBackup = join(scratch, "memory.preimage");
-  const inspection = runMemory("inspect", "--root", memoryFile);
-  assert.equal(inspection.status, 0, inspection.stderr);
-  assert.equal(JSON.parse(inspection.stdout).raw_historical_revisions, 2);
-  const existingBackup = join(scratch, "existing-backup");
-  writeFileSync(existingBackup, "untouched");
-  for (const unsafe of [
-    "relative.backup",
-    join(scratch, "memory-source", "unsafe.backup"),
-    existingBackup,
-  ]) {
-    const refused = runMemory("apply", "--root", memoryFile, "--backup", unsafe, "--apply");
-    assert.notEqual(refused.status, 0);
-  }
-  assert.equal(readFileSync(existingBackup, "utf8"), "untouched");
-  const linkedSource = join(scratch, "source-symlink.sqlite");
-  symlinkSync(memoryFile, linkedSource);
-  assert.notEqual(runMemory("inspect", "--root", linkedSource).status, 0);
-  assert.equal(inspectProjectMemory(memoryFile).status, "ready");
-  const appliedMemory = runMemory(
-    "apply",
-    "--root",
-    memoryFile,
-    "--backup",
-    memoryBackup,
-    "--apply",
-  );
-  assert.equal(appliedMemory.status, 0, appliedMemory.stderr);
-  assert.equal(statSync(memoryBackup).mode & 0o777, 0o600);
-  const verified = runMemory("verify", "--root", memoryFile, "--backup", memoryBackup);
-  assert.equal(verified.status, 0, verified.stderr);
-  const migrated = (await list(memoryFile)).find((row) => row.todo.id === memory.main.id);
-  assert.equal(migrated.todo.version, 5);
-  assert.equal(migrated.todo.revision, memory.main.revision + 1);
-  assert.equal(migrated.todo.status, memory.main.status);
-  assert.equal(migrated.todo.created_at, memory.main.created_at);
-  assert.deepEqual(migrated.todo.context_refs, memory.main.context_refs);
-  assert.deepEqual(migrated.todo.external_links, memory.main.external_links);
-  assert.deepEqual(migrated.todo.open_questions, memory.main.open_questions);
-  for (const key of [
-    "last_checkpoint",
-    "outcome_approval",
-    "current_state",
-    "decisions",
-    "references",
-    "next_actions",
-    "artifacts",
-  ])
-    assert(!Object.hasOwn(migrated.todo, key));
-  assert.deepEqual(migrated.todo.context_policy, {
-    consult_on_demand_artifacts: memory.main.context_policy.consult_on_demand_artifacts,
-    reason: memory.main.context_policy.reason,
-  });
-  const brief = migrated.documents.find((d) => d.role === "brief"),
-    archive = migrated.documents.find((d) => d.role === "archive");
-  assert.equal(migrated.documents.length, 202);
-  assert.equal(brief.ordinal, 0);
-  assert.equal(archive.ordinal, 201);
-  const orientation = await resumeBundle(memoryFile, memory.main.id);
+
+  // Orientation inlines only Briefs, indexes current visible topics plus the archive.
+  const orientation = await resumeBundle(capacityFile, fx.main.id);
   assert.equal(orientation.context_model, 3);
-  assert(orientation.brief.body.length < 100000);
-  let previous = -1;
-  for (const finding of memory.main.current_state.evidence) {
-    const position = orientation.brief.body.indexOf(`## Finding ${finding.id}\n\n${finding.text}`);
-    assert(position > previous);
-    previous = position;
-  }
-  assert(orientation.document_index.some((d) => d.artifact_id === archive.id));
-  assert(!JSON.stringify(orientation).includes(memory.main.decisions[0].rationale));
+  assert.equal(orientation.brief.body, fx.briefBody);
+  assert.equal(orientation.grounding.length, 300);
+  assert.equal(orientation.grounding[0].brief.body, `Brief for ${fx.sources[0].title}\n`);
+  const indexed = new Set(orientation.document_index.map((d) => d.artifact_id));
+  assert(indexed.has(fx.archive.id));
+  assert(indexed.has(fx.topics[0].id));
+  assert(!indexed.has(fx.historicalTopic.id)); // hidden by context policy
+  assert(!indexed.has(fx.topics[1].id)); // reference lifecycle
+  assert.equal(
+    orientation.document_index.find((d) => d.artifact_id === fx.topics[0].id).origin.type,
+    "schema1-artifact",
+  );
+  assert(!JSON.stringify(orientation).includes(fx.archiveJson.slice(0, 200)));
+
+  // Pinned paging reconstructs the oversized read-only archive and the maximum topic body.
   let reconstructed = "",
     offset = 0;
   do {
     const page = await readArtifactPage(
-      memoryFile,
-      migrated,
-      archive.id,
+      capacityFile,
+      main,
+      fx.archive.id,
       offset,
       12000,
-      archive.current_version,
+      fx.archive.current_version,
     );
     assert(page.body.length <= 12000);
     assert.equal(page.read_only, true);
     reconstructed += page.body;
     offset = page.next_offset;
   } while (offset !== null);
-  assert.equal(reconstructed, sourceJson);
-  const maxTopic = migrated.documents.find((d) => d.id === memory.main.artifacts[4].id);
+  assert(fx.archiveJson.length > 100000);
+  assert.equal(reconstructed, fx.archiveJson);
+  const maxTopic = main.documents.find((d) => d.id === fx.maxTopic.id);
   assert.equal(maxTopic.chars, 100001);
   const maxFirstPage = await readArtifactPage(
-    memoryFile,
-    migrated,
+    capacityFile,
+    main,
     maxTopic.id,
     0,
     12000,
     maxTopic.current_version,
   );
-  assert.equal(maxFirstPage.body, memory.maxBody.slice(0, 12000));
+  assert.equal(maxFirstPage.body, fx.maxBody.slice(0, 12000));
   assert.equal(maxFirstPage.next_offset, 12000);
   const maxLastPage = await readArtifactPage(
-    memoryFile,
-    migrated,
+    capacityFile,
+    main,
     maxTopic.id,
     99990,
     12000,
     maxTopic.current_version,
   );
-  assert.equal(maxLastPage.body, memory.maxBody.slice(99990));
+  assert.equal(maxLastPage.body, fx.maxBody.slice(99990));
   assert.equal(maxLastPage.complete, true);
-  assert.equal(inspectProjectMemory(memoryFile).status, "already_migrated");
-  withExistingRead(memoryFile, (db) => {
-    assert.equal(logicalFingerprint(db, protectedNames), protectedHash);
-    assert.deepEqual(
-      documentBytes(db, memory.main.id, memory.currentAlias.id, memory.historicalAliasVersion),
-      historicalAliasBytes,
-    );
-    assert.deepEqual(
-      documentBytes(db, memory.main.id, memory.historicalTopic.id, memory.historicalAliasVersion),
-      historicalAliasBytes,
-    );
-    assert.equal(
-      migrated.documents.find((d) => d.id === memory.currentAlias.id).current_version,
-      memory.historicalAliasVersion,
-    );
-    assert.equal(
-      migrated.documents.find((d) => d.id === memory.historicalTopic.id).current_version,
-      memory.historicalTopic.path,
-    );
-    const preservedOrigin = JSON.parse(
-      db
-        .prepare("SELECT document FROM knowledge_revisions WHERE entry_id=? AND revision=2")
-        .get(memory.knowledgeId).document,
-    ).provenance.origin;
-    assert.deepEqual(preservedOrigin, historicalOrigin);
-    assert.deepEqual(
-      documentBytes(
-        db,
-        preservedOrigin.project_id,
-        preservedOrigin.artifact_id,
-        preservedOrigin.artifact_version,
-      ),
-      historicalAliasBytes,
-    );
-    for (const [index, a] of memory.main.artifacts.entries()) {
-      const d = migrated.documents[index + 1];
+  await assert.rejects(
+    readArtifactPage(capacityFile, main, maxTopic.id, 12000, 12000, fx.opaque),
+    /changed|version/i,
+  );
+
+  // Shared alias tokens, opaque older revisions, knowledge origins and retained files stay readable.
+  withExistingRead(capacityFile, (db) => {
+    for (const document of [fx.currentAlias, fx.historicalTopic])
       assert.deepEqual(
-        { ...d, chars: undefined },
-        {
-          owner_id: memory.main.id,
-          id: a.id,
-          ordinal: index + 1,
-          role: "topic",
-          kind: a.kind,
-          format: "markdown",
-          title: a.title,
-          description: a.description,
-          lifecycle: a.lifecycle,
-          required: a.required,
-          current_version: a.path,
-          applies_to: a.applies_to,
-          chars: undefined,
-        },
+        documentBytes(db, fx.main.id, document.id, fx.historicalAliasVersion),
+        fx.historicalAliasBytes,
       );
-      assert.deepEqual(
-        documentBytes(db, memory.main.id, a.id, a.path),
-        Buffer.from(bodies.find((r) => r.owner_id === memory.main.id && r.version === a.path).body),
-      );
-    }
-    for (const oldBody of bodies) {
-      const mapped = db
-        .prepare("SELECT body FROM project_document_revisions WHERE owner_id=? AND version=?")
-        .all(oldBody.owner_id, oldBody.version);
-      if (mapped.length)
-        for (const r of mapped) assert.deepEqual(Buffer.from(r.body), Buffer.from(oldBody.body));
-      else {
-        const key =
-          "project-memory-v5/artifact-revisions/" +
-          Buffer.from(oldBody.version).toString("base64url");
-        assert.deepEqual(
-          Buffer.from(
-            db
-              .prepare(
-                "SELECT body FROM retained_legacy_files WHERE owner_id=? AND relative_path=?",
-              )
-              .get(oldBody.owner_id, key).body,
-          ),
-          Buffer.from(oldBody.body),
-        );
-      }
-    }
     assert.equal(
-      documentBytes(db, memory.main.id, memory.main.artifacts[1].id, memory.opaque).toString(),
+      documentBytes(db, fx.main.id, fx.opaqueTopic.id, fx.opaque).toString(),
       "Explicit older alias origin\n",
     );
-    assert.deepEqual(
-      Buffer.from(
-        db
-          .prepare(
-            "SELECT body FROM retained_legacy_files WHERE owner_id=? AND relative_path='historical.bin'",
-          )
-          .get(memory.main.id).body,
-      ),
-      Buffer.from([0, 255, 127]),
-    );
+    for (const origin of fx.origins)
+      assert(documentBytes(db, origin.project_id, origin.artifact_id, origin.artifact_version));
+    for (const [path, body] of fx.retainedFiles)
+      assert.deepEqual(
+        Buffer.from(
+          db
+            .prepare("SELECT body FROM retained_legacy_files WHERE owner_id=? AND relative_path=?")
+            .get(fx.main.id, path).body,
+        ),
+        body,
+      );
   });
+  for (const [revision, origin] of fx.origins.entries())
+    assert.deepEqual(
+      knowledgeOperation(capacityFile, {
+        action: "read",
+        id: fx.knowledgeId,
+        revision: revision + 1,
+      }).provenance.origin,
+      origin,
+    );
+
+  // Retired Project4 inputs, archive writes and capacity overflow are refused at full capacity.
   await assert.rejects(
-    checkpoint(
-      memoryFile,
-      memory.main.id,
-      memory.main.revision,
-      memory.oldChanges,
-      "old-question",
-      "old-session",
-    ),
-    /revision|stale/i,
-  );
-  await assert.rejects(
-    checkpoint(
-      memoryFile,
-      memory.main.id,
-      memory.main.revision,
-      { evidence: [] },
-      "old-question",
-      "old-session",
-    ),
+    checkpoint(capacityFile, fx.main.id, fx.main.revision, { evidence: [] }, "retired", "s"),
     /retired|Brief/,
   );
   await assert.rejects(
-    saveArtifact(memoryFile, memory.main.id, migrated.todo.revision, {
-      id: archive.id,
-      expected_version: archive.current_version,
+    checkpoint(capacityFile, fx.main.id, fx.main.revision - 1, { title: "Stale" }, "stale", "s"),
+    /Stale revision/,
+  );
+  await assert.rejects(
+    saveArtifact(capacityFile, fx.main.id, fx.main.revision, {
+      id: fx.archive.id,
+      expected_version: fx.archive.current_version,
       body: "rewrite",
     }),
     /archive|read.only/i,
   );
-  const noBackup = join(scratch, "memory-unused.backup");
-  const again = runMemory("apply", "--root", memoryFile, "--backup", noBackup, "--apply");
-  assert.equal(JSON.parse(again.stdout).status, "already_migrated");
-  assert(!existsSync(noBackup));
-  await verifyProjectMemory(memoryFile, memoryBackup);
   await assert.rejects(
-    saveArtifact(memoryFile, memory.main.id, migrated.todo.revision, {
+    saveArtifact(capacityFile, fx.main.id, fx.main.revision, {
       title: "No spare topic",
       kind: "design",
       description: "At topic capacity",
@@ -754,144 +518,36 @@ try {
     }),
     /200|limit/i,
   );
-  // Same-size corruption defeats count-only proofs, but not source-byte verification.
-  const corrupt = new DatabaseSync(memoryFile);
-  const originalAlias = documentBytes(
-    corrupt,
-    memory.main.id,
-    memory.main.artifacts[1].id,
-    memory.path,
-  );
-  const updateAlias = corrupt.prepare(
-    "UPDATE project_document_revisions SET body=? WHERE owner_id=? AND document_id=? AND version=?",
-  );
-  const different = Buffer.from(originalAlias);
-  different[0] ^= 1;
-  updateAlias.run(different, memory.main.id, memory.main.artifacts[1].id, memory.path);
-  corrupt.close();
-  await assert.rejects(verifyProjectMemory(memoryFile, memoryBackup), /Preservation comparison/);
-  const restoreSynthetic = new DatabaseSync(memoryFile);
-  restoreSynthetic
-    .prepare(
-      "UPDATE project_document_revisions SET body=? WHERE owner_id=? AND document_id=? AND version=?",
-    )
-    .run(originalAlias, memory.main.id, memory.main.artifacts[1].id, memory.path);
-  restoreSynthetic.close();
-
-  // Preflight failures are read-only and reserve no backup; locked failures roll back exact source.
-  for (const [name, mutate] of [
-    [
-      "missing-current",
-      (f) =>
-        f.db
-          .prepare("DELETE FROM artifact_revisions WHERE owner_id=? AND version=?")
-          .run(f.main.id, f.path),
-    ],
-    [
-      "invalid-ref",
-      (f) => {
-        f.main.context_refs[0].artifact_id = randomUUID();
-        f.db
-          .prepare("UPDATE owners SET document=? WHERE id=?")
-          .run(JSON.stringify(f.main), f.main.id);
-      },
-    ],
-    ["bad-ddl", (f) => f.db.exec("CREATE TABLE unsupported(id TEXT)")],
-    [
-      "invalid-owner",
-      (f) => {
-        f.db.exec("PRAGMA ignore_check_constraints=ON");
-        f.db
-          .prepare("UPDATE owners SET document=json_set(document,'$.id',?) WHERE id=?")
-          .run(randomUUID(), f.main.id);
-      },
-    ],
-    [
-      "intrinsic-collision",
-      (f) => {
-        const hex = intrinsicHash(f.main.id + ":project-memory-v5:brief");
-        f.main.artifacts[0].id = hex;
-        f.main.context_refs[0].artifact_id = hex;
-        f.db
-          .prepare("UPDATE owners SET document=? WHERE id=?")
-          .run(JSON.stringify(f.main), f.main.id);
-      },
-    ],
-    [
-      "history-collision",
-      (f) =>
-        f.db
-          .prepare("INSERT INTO retained_legacy_files VALUES(?,?,?)")
-          .run(
-            f.main.id,
-            "project-memory-v5/artifact-revisions/" +
-              Buffer.from(f.unassigned).toString("base64url"),
-            Buffer.from("different"),
-          ),
-    ],
-  ]) {
-    const file = join(scratch, name, "context.sqlite"),
-      f = project4MemoryFixture(file);
-    mutate(f);
-    const before = logicalFingerprint(f.db);
-    f.db.close();
-    const absent = join(scratch, name + ".backup");
-    const failed = runMemory("apply", "--root", file, "--backup", absent, "--apply");
-    assert.notEqual(failed.status, 0, name);
-    assert(!existsSync(absent));
-    const after = new DatabaseSync(file, { readOnly: true });
-    assert.equal(logicalFingerprint(after), before);
-    after.close();
-  }
-  const raceFile = join(scratch, "race", "context.sqlite"),
-    race = project4MemoryFixture(raceFile);
-  const raceBackup = join(scratch, "race.preimage");
-  const { backup: sqliteBackup } = await import("node:sqlite");
-  await sqliteBackup(race.db, raceBackup);
-  race.db.prepare("INSERT INTO store_metadata VALUES('changed','between backup and lock')").run();
-  const changed = logicalFingerprint(race.db),
-    preimage = new DatabaseSync(raceBackup, { readOnly: true });
-  assert.throws(() => upgradeProjectMemoryInTransaction(race.db, preimage), /fingerprint changed/);
-  assert.equal(race.db.isTransaction, false);
-  assert.equal(race.db.prepare("PRAGMA foreign_keys").get().foreign_keys, 1);
-  assert.equal(logicalFingerprint(race.db), changed);
-  validateProject4Database(race.db);
-  race.db.prepare("DELETE FROM store_metadata WHERE key='changed'").run();
-  const beforeCancellation = logicalFingerprint(race.db);
-  let cancellationChecks = 0;
-  assert.throws(
-    () =>
-      upgradeProjectMemoryInTransaction(race.db, preimage, {
-        throwIfAborted() {
-          if (++cancellationChecks === 2) throw new Error("Injected cancellation before commit");
-        },
-      }),
-    /Injected cancellation/,
-  );
-  assert.equal(cancellationChecks, 2);
-  assert.equal(race.db.isTransaction, false);
-  assert.equal(logicalFingerprint(race.db), beforeCancellation);
-  validateProject4Database(race.db);
-  assert.equal(race.db.prepare("PRAGMA foreign_keys").get().foreign_keys, 1);
-  preimage.close();
-  race.db.close();
-  for (const args of [
-    ["inspect"],
-    ["inspect", "--root", memoryFile, "--bad"],
-    ["inspect", "--root", memoryFile, "--root", memoryFile],
-    ["apply", "--root", memoryFile, "--backup", noBackup],
-    ["verify", "--root", memoryFile, "--backup", memoryBackup, "--apply"],
-    ["inspect", "--root", missingMigration],
-    ["inspect", "--root", emptyMigration],
-    ["inspect", "--root", schema1File],
-  ])
-    assert.notEqual(runMemory(...args).status, 0);
+  assert.equal((await list(capacityFile)).find((r) => r.todo.id === fx.main.id).todo.revision, 9);
+  // Existing-ID updates consume no slots; the shared alias token keeps the other topic's bytes.
+  const updated = await saveArtifact(capacityFile, fx.main.id, fx.main.revision, {
+    id: fx.currentAlias.id,
+    expected_version: fx.historicalAliasVersion,
+    body: "Alias advanced",
+  });
+  assert.equal(updated.todo.revision, fx.main.revision + 1);
+  assert.equal(updated.todo.context_refs.length, 500);
+  withExistingRead(capacityFile, (db) => {
+    assert.equal(
+      documentBytes(
+        db,
+        fx.main.id,
+        fx.currentAlias.id,
+        `artifacts/${fx.currentAlias.id}-${fx.main.revision + 1}.md`,
+      ).toString(),
+      "Alias advanced\n",
+    );
+    assert.deepEqual(
+      documentBytes(db, fx.main.id, fx.historicalTopic.id, fx.historicalAliasVersion),
+      fx.historicalAliasBytes,
+    );
+  });
 
   // Pi guidance retains native tooling and journal references.
   assert.match(guidance, /codemode|pi-history/);
 
   console.log(
-    "PASS: storage paths, document constraints, frozen schema2->3->4 CLI chain, full-capacity schema3 memory migration/byte preservation/readers, collision/race/cancellation rollback, and Pi guidance",
+    "PASS: storage paths, document constraints, unsupported schema refusal, full-capacity current readers/aliases/paging/writers, and Pi guidance",
   );
 } finally {
   if (originalEnv.HOME === undefined) delete process.env.HOME;

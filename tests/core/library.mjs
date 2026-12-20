@@ -79,23 +79,8 @@ function allContent(input) {
   return { text: result, first };
 }
 try {
-  // Continue the existing knowledge/link/replay journey through an explicitly migrated store.
-  const { project3Fixture } = await import("./fixtures/project3.mjs");
-  const { applyExternalLinksMigration } = await import("../../src/core/shared/migrations.ts");
-  const frozen = project3Fixture(join(root, "context.sqlite"));
-  frozen.db.close();
-  await applyExternalLinksMigration(root, join(scratch, "library-preimage.sqlite"));
-  const { applyProjectMemory } = await import("../../src/core/shared/project-memory-migration.ts");
-  await applyProjectMemory(root, join(scratch, "library-memory-preimage.sqlite"));
-  assert.equal(
-    withRead(
-      root,
-      (db) =>
-        db.prepare("SELECT result FROM context_operations WHERE session_id='old-session'").get()
-          .result,
-    ),
-    frozen.operationResult,
-  );
+  const { importedProject } = await import("./fixtures/imported-project.mjs");
+  const frozen = importedProject(root);
   // K1: strict pure validators precede any reads/approval; no UI/evidence is not authority.
   for (const input of [
     { action: "create", fields: fields("bad"), key: "k", id: randomUUID() },
@@ -1087,6 +1072,16 @@ try {
       await context(root, { action: "search", query: "Ordinary neighbor", kind: "project" })
     ).results.some((i) => i.id === completed.todo.id),
     "Search includes completed projects",
+  );
+  // Current writes and replay must not rewrite historical operation receipts.
+  assert.equal(
+    withRead(
+      root,
+      (db) =>
+        db.prepare("SELECT result FROM context_operations WHERE session_id='old-session'").get()
+          .result,
+    ),
+    frozen.operationResult,
   );
   console.log(
     "PASS Context library/discovery: pure imports, strict validation/authority, atomic revisions/replay, partial corrections/sources/history, origins, immutable/current paging and direct-scope discovery",

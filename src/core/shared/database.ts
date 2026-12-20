@@ -82,7 +82,7 @@ function objects(db: DatabaseSync): string[] {
 export function validateDatabase(db: DatabaseSync) {
   if (version(db) !== 4)
     throw new Error(
-      "Unsupported project database schema; use explicit migrate-external-links for schema2, then migrate-project-memory inspect/apply for schema3; do not reset or fall back to JSON",
+      "Unsupported project database schema; only SQLite schema 4 is supported. Preserve the original store; do not reset or fall back to JSON.",
     );
   const normalize = (sql: string) => sql.trim().replace(/\s+/g, " ");
   const expected = schema.split(";").map(normalize).filter(Boolean).sort();

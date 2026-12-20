@@ -116,7 +116,7 @@ sequenceDiagram
     end
 ```
 
-**Pi decides when to compact.** [register.ts](register.ts) requests preservation once per eligible cycle, at the earlier of 90% of the window or a safety margin before the configured boundary. At the boundary, compaction takes priority. Reopening retains request and receipt identity.
+**Pi decides when to compact.** [lifecycle.ts](lifecycle.ts) requests preservation once per eligible cycle, at the earlier of 90% of the window or a safety margin before the configured boundary. At the boundary, compaction takes priority. Reopening retains request and receipt identity.
 
 After each successful compaction, compare the summary with fresh project memory and reopen relevant topics. A save alone doesn't clear pending [reconciliation](../core/README.md#reconciliation-and-compaction). This is best effort, not a guarantee of recall.
 
@@ -176,15 +176,19 @@ An ordinary attachment does **not** enforce read-only access. The separate legac
 
 ## Module Ownership
 
-| Module            | Responsibility                                                                                               |
-| ----------------- | ------------------------------------------------------------------------------------------------------------ |
-| `index.ts`        | Public Pi extension entry point                                                                              |
-| `register.ts`     | Tool registrations (7 tools), `/context` command, Pi lifecycle hooks, `ctx.ui` confirmations & status footer |
-| `context.ts`      | Anchor-based message projection (`projectContext`, `hasMissingAnchor`, pre-boundary thinking stripping)      |
-| `compaction.ts`   | Compaction summary focus injection, preservation request/receipt cycle tracking, pending reconciliation      |
-| `recap.ts`        | Combines `core/projects/session.ts`'s `orientationBundle` with Pi active-branch excerpts (`journal.ts`)      |
-| `journal.ts`      | Normalizes Pi `SessionEntry` items into bounded excerpts + `pi-history:v1/...` refs                          |
-| `render.ts`       | Pi TUI custom result cards for `context_project` and `context_project action=update`                         |
-| `status-style.ts` | Shared TUI status badges, label sanitization (`cleanLabel`), and card container                              |
-| `delegation.ts`   | Public re-export of `src/core/projects/delegation.ts` for adjacent Pi consumers                              |
-| `reader.ts`       | Minimal read-only Pi extension factory for parent-assigned artifact grants                                   |
+| Module            | Responsibility                                                                                          |
+| ----------------- | ------------------------------------------------------------------------------------------------------- |
+| `index.ts`        | Public Pi extension entry point                                                                         |
+| `register.ts`     | Connect the extension to one session and store                                                          |
+| `lifecycle.ts`    | Own session state, event handlers, preservation, and the status footer                                  |
+| `tools.ts`        | Seven tool registrations, input validation, confirmation prompts and response formats                   |
+| `command.ts`      | Interactive /context commands over the same session                                                     |
+| `boundary.ts`     | Validate saved orientations and render the model-facing Brief without rewriting journal entries         |
+| `context.ts`      | Anchor-based message projection (`projectContext`, `hasMissingAnchor`, pre-boundary thinking stripping) |
+| `compaction.ts`   | Compaction summary focus injection, preservation request/receipt cycle tracking, pending reconciliation |
+| `recap.ts`        | Combines `core/projects/session.ts`'s `orientationBundle` with Pi active-branch excerpts (`journal.ts`) |
+| `journal.ts`      | Normalizes Pi `SessionEntry` items into bounded excerpts + `pi-history:v1/...` refs                     |
+| `render.ts`       | Pi TUI custom result cards for `context_project` and `context_project action=update`                    |
+| `status-style.ts` | Shared TUI status badges, label sanitization (`cleanLabel`), and card container                         |
+| `delegation.ts`   | Public re-export of `src/core/projects/delegation.ts` for adjacent Pi consumers                         |
+| `reader.ts`       | Minimal read-only Pi extension factory for parent-assigned artifact grants                              |

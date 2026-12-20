@@ -144,9 +144,4 @@ export function applyExternalLinks(
   validateExternalLinks(next);
   return next;
 }
-export function rejectRetiredLinear(changes: unknown) {
-  if (changes && typeof changes === "object" && Object.hasOwn(changes, "linear"))
-    throw new Error(
-      "changes.linear is retired, including retries; read the project and use external_links",
-    );
-}
+export { rejectRetiredLinear } from "./retired-inputs.ts";

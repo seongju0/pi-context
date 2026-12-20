@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { rejectRetiredLinear, rejectRetiredProject4Changes } from "./retired-inputs.ts";
 import {
   applyExternalLinks,
   validateExternalLinks,
-  rejectRetiredLinear,
   type ExternalLink,
   type ExternalLinkChanges,
 } from "./external-links.ts";
@@ -30,6 +30,7 @@ export type Todo = {
   depends_on: string[];
   external_links: ExternalLink[];
   context_refs: ContextReference[];
+  /** Read-only provenance, never an active parent relationship. */
   legacy?: { type: "simple" | "project"; parent_id?: string };
   open_questions: Question[];
   context_policy?: ContextPolicy;
@@ -114,26 +115,12 @@ function keys(value: unknown, allowed: string[]) {
   )
     throw new Error("Invalid or unknown fields");
 }
-export function rejectRetiredProject4Changes(input: unknown) {
-  if (
-    input &&
-    typeof input === "object" &&
-    [
-      "current_state",
-      "evidence",
-      "decisions",
-      "references",
-      "consult_on_demand_decisions",
-      "restore_decisions",
-    ].some((key) => Object.hasOwn(input, key))
-  )
-    throw new Error(
-      "Project4 findings, decisions and references are retired; read and update the Brief or owning topic with context_document. Read the source archive for historical provenance; use questions for unresolved approval needs.",
-    );
-}
+export { rejectRetiredProject4Changes } from "./retired-inputs.ts";
 export function validate(source: Todo): Todo {
   if (source.version !== 5)
-    throw new Error("Unsupported project model; use explicit migrate-project-memory inspect/apply");
+    throw new Error(
+      "Unsupported project model; only Project5 is supported. Preserve the original store.",
+    );
   requireId(source.id);
   const todo = source;
   keys(todo, [

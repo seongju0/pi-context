@@ -32,10 +32,10 @@ These version numbers describe different contracts, not successive names for one
 | Boundary           | Current contract                                                                 | Compatibility / adoption                                                                                                                                                                                                                |
 | ------------------ | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Executable tools   | API6: the [seven advertised tools](../../README.md#tools-available-to-the-agent) | Old names/actions are not aliases; hard-coded callers must update. The catalog cutover preserves IDs, opaque version tokens, history, fixed worker grants and current `context-*` journal labels; it does not itself migrate the store. |
-| Persistent store   | SQLite schema4 / Project5 (`user_version=4`, store `context_model=5`)            | Ordinary reads never migrate older stores. Schema2/Project3 needs the explicit schema2→3 external-links conversion, then schema3→4 project-memory conversion; intermediate schema3 is not a current-runtime fallback.                   |
+| Persistent store   | SQLite schema4 / Project5 (`user_version=4`, store `context_model=5`)            | Only the current schema is supported. Unsupported stores are rejected, never upgraded automatically.                                                                                                                                    |
 | Loaded orientation | `context_model:3`                                                                | Brief/index/one-hop grounding envelope described [below](#read-load-and-edit); distinct from the store's `context_model` marker.                                                                                                        |
 
-Editing or installing this checkout does not activate a host or prove live adoption. Coordinate migration, client reload/reconnect and fresh orientation separately. Pi refreshes older marked boundaries to API6 through its normal restore/request path; callers that used top-level `todo` or `documents` from writes must switch to flat receipt fields or explicit reads. There is no legacy write response mode. See [explicit all-project cutover](#explicit-all-project-cutover) for operational gates and [Pi session recovery](../pi/README.md#resume-sessions-after-the-label-cleanup) for retired journal labels.
+Editing or installing this checkout does not activate a host or prove live adoption. Coordinate client reload/reconnect and fresh orientation separately. Pi refreshes older marked boundaries to API6 through its normal restore/request path; callers that used top-level `todo` or `documents` from writes must switch to flat receipt fields or explicit reads. There is no legacy write response mode. See [older stores](#older-stores) for compatibility and [Pi session recovery](../pi/README.md#resume-sessions-after-the-label-cleanup) for retired journal labels.
 
 ## SQLite schema4 / Project5 invariants
 
@@ -77,7 +77,7 @@ A document descriptor's `read` object works as-is in the Pi `context_document` t
 - **Create a topic:** Require title/kind/description/lifecycle/required/body; new kind is research/design and `applies_to` is empty if supplied. The 200-topic bound excludes intrinsic roles.
 - **Update an existing document:** Require current owner revision AND `expected_version`, including metadata-only/full-body updates. Omitted metadata stays unchanged. Omit kind for Brief or to preserve an imported historical kind.
 - **Edit bodies:** `body`/`body_edits` are exclusive. Anchored edits use original nonoverlapping ranges; Brief/topic authoring stays capped at 100000 characters. Brief cannot be hidden, retired or weakened from current/required.
-- **Read an archive:** Archive is migration-only, JSON and immutable. Its exact source body may exceed 100000 characters: a preservation exception, NOT larger editable bounds or a generic archive authoring API.
+- **Read an archive:** An imported archive is immutable JSON. Its exact source body may exceed 100000 characters: a preservation exception, NOT larger editable bounds or a generic archive authoring API.
 - **Use receipts:** Both tool surfaces return only `{saved:true,revision,version,status?}`, plus `artifact_id` on creation. Existing edits keep their submitted document ID. Read the project for its catalog. Internally `saveArtifact` returns the affected ID directly, never inferred by list order.
 - **Handle uncertainty:** After uncertain writes inspect current catalog/body before retrying. No automatic rebase, multi-document atomicity or guaranteed undo.
 
@@ -163,24 +163,11 @@ External relationships remain metadata, not provider execution:
 - Omitted scalars remain; observation replaces as a whole, null clears, and a changed canonical URL clears stale observations unless replaced. Missing `observed_at` means unknown freshness.
 - No polling, status mapping or external write occurs. After uncertain remote effects inspect the remote system before retrying; a failed memory save never authorizes repeating a remote write.
 
-## Explicit all-project cutover
+## Older stores
 
-Cutover requires separate operational authorization; it is not installation or an ordinary read. Source implementation/synthetic tests do not prove live adoption. Coordinate stopped/drained Pi/direct writers and in-flight operations; do not auto-discover, interrupt, reload or replace live processes/database paths. If coordination is unavailable, cutover is blocked.
+This checkout supports SQLite schema 4 and Project5 only. If a store is rejected, stop and preserve the original. Never reset it, point older code at the live database or fall back to JSON. The former schema 2 → 3 → 4 converters and their instructions are in Git history at `d11e3e07b09b2330497ae536bae13fcceab18852`, not part of the current runtime.
 
-For an existing schema3/Project4 store, explicit Node.js 26+ commands are:
-
-```sh
-node src/core/cli/migrate-project-memory.ts inspect --root ROOT
-node src/core/cli/migrate-project-memory.ts apply --root ROOT --backup ABSENT_OUTSIDE_STORE_FILE --apply
-node src/core/cli/migrate-project-memory.ts verify --root ROOT --backup PREIMAGE_FILE
-```
-
-- **Inspect:** Existing-only/read-only.
-- **Apply and preserve:** Exact current targets return `already_migrated` before reserving backup. Otherwise reserve a private absent backup, take a WAL-consistent preimage and compare logical fingerprints under the write lock before transformation. Every source owner gets revision + 1 without starting/changing status, deterministic Brief/archive IDs, exact source JSON archive, preserved topic metadata/order/pins/refs and protected knowledge/link/operation/history bytes. Ambiguous unassignable old body history is retained raw rather than guessed/deleted. No invented outcome approval.
-- **Failure and recovery:** Failures before commit roll back; after uncertain or postcommit failure inspect, never blindly reapply/restore. After legitimate new writes the preimage is forensic, not stale rollback.
-- **Verify and reconnect:** Verify preservation, reconnect supported clients and explicitly load fresh orientation.
-
-The retained older `migrate-external-links.ts inspect/apply/verify` command is frozen schema2/Project3→schema3/Project4 offline conversion with the same explicit root/backup discipline. Chain it THEN the new schema3→4 command before current readers. It is not automatic migration, replay-only compatibility or a current runtime fallback. Schema1/JSON roots and PI_TODO_PATH are not resurrected.
+Imported data is part of the current schema. Keep read-only archives, imported topic kinds and audiences, reference origins, retained bytes and revision identities intact. [Retired input guards](projects/retired-inputs.ts) reject old writes rather than translating them. These are independent of any future data cleanup.
 
 ## Module ownership
 
@@ -196,4 +183,4 @@ The retained older `migrate-external-links.ts inspect/apply/verify` command is f
 | Discover entries or maintain knowledge and links         | [Discovery](discovery/discovery.ts) · [Knowledge](knowledge/library.ts) · [Links](links/links.ts)                                   |
 | Change a shared tool contract                            | [Schemas](shared/schemas.ts) · [Operations](shared/operations.ts) · [Receipts](shared/receipts.ts) · [Guidance](shared/guidance.ts) |
 
-Knowledge origins can name historical committed versions. Legacy codecs and [migration CLIs](cli/) run offline, never as runtime fallbacks.
+Knowledge origins can name historical committed versions.

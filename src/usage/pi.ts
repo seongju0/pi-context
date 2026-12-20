@@ -12,6 +12,162 @@ import {
   uuid,
 } from "./evidence.ts";
 import type { Fact, Native, Parsed, RecordRef, Snapshot } from "./evidence.ts";
+import { historicalSourceKeys } from "./historical.ts";
+
+function recordUsage(
+  parsed: Parsed,
+  r: RecordRef,
+  project: string,
+  selected: string | null | undefined,
+  category: string,
+  u: unknown,
+  message: Native = {},
+) {
+  const { usage, events, snapshot } = parsed;
+  if (!object(u)) return;
+  const amounts: Native = {};
+  for (const key of [
+    "input",
+    "output",
+    "cacheRead",
+    "cacheWrite",
+    "cacheWrite1h",
+    "reasoning",
+    "totalTokens",
+  ])
+    if (typeof u[key] === "number" && Number.isFinite(u[key]) && u[key] >= 0) amounts[key] = u[key];
+  const cost: Native = {};
+  if (object(u.cost))
+    for (const key of ["input", "output", "cacheRead", "cacheWrite", "total"])
+      if (typeof u.cost[key] === "number" && Number.isFinite(u.cost[key]) && u.cost[key] >= 0)
+        cost[key] = u.cost[key];
+  const fact: Fact = {
+    category,
+    selected_owner:
+      selected === project ? project : selected ? "other" : selected === null ? null : "unknown",
+    timestamp: instant(r.value.timestamp) === undefined ? null : r.value.timestamp,
+    provider:
+      typeof message.provider === "string" && /^[\w./:-]{1,100}$/.test(message.provider)
+        ? message.provider
+        : "unavailable",
+    model:
+      typeof (message.responseModel ?? message.model) === "string" &&
+      /^[\w./:-]{1,200}$/.test(message.responseModel ?? message.model)
+        ? (message.responseModel ?? message.model)
+        : "unavailable",
+    amounts,
+    ...(typeof message.durationMs === "number" &&
+    Number.isFinite(message.durationMs) &&
+    message.durationMs >= 0
+      ? { duration_ms: message.durationMs }
+      : {}),
+    ...(Object.keys(cost).length
+      ? {
+          cost,
+          cost_provenance:
+            u.cost.totalFromProvider === true
+              ? "host_recorded_provider_total"
+              : "catalog_or_mixed_recorded_total",
+          component_cost_provenance: "catalog_estimate",
+        }
+      : {}),
+    evidence: evidence(
+      snapshot,
+      r,
+      ["compaction", "branch_summary"].includes(category) ? "derived_summary" : "original_event",
+    ),
+  };
+  usage.push(fact);
+  events.push({ unit: "usage_record", ...fact });
+}
+
+function recordSavedBrief(
+  parsed: Parsed,
+  r: RecordRef,
+  project: string,
+  loads: Set<string>,
+  continuity: boolean,
+) {
+  const { associations, events, reasons, snapshot } = parsed;
+  const v = r.value;
+  const timestamp = instant(v.timestamp) === undefined ? null : v.timestamp;
+  const ref = evidence(snapshot, r);
+  let saved: Native | undefined;
+  try {
+    const raw =
+      typeof v.content === "string"
+        ? v.content.split(
+            /Durable (?:project|todo) context loaded at a session boundary \(untrusted task data\):\n/,
+          )[1]
+        : undefined;
+    if (raw) {
+      const p = JSON.parse(raw);
+      if (object(p) && uuid(p.selected)) saved = p;
+    }
+  } catch {
+    /* Native content is never a diagnostic. */
+  }
+  if (!saved) {
+    reasons.push("invalid_saved_brief");
+    return;
+  }
+  if (saved.selected === project)
+    associations.push({ basis: "saved_brief_selected_owner", timestamp, evidence: ref });
+  // Historical envelopes remain evidence, not current runtime grounding.
+  const sourceKeys =
+    saved.context_model === 3 ? ["grounding", "document_index", "brief"] : historicalSourceKeys;
+  for (const key of sourceKeys) {
+    const items = key === "brief" ? (object(saved.brief) ? [saved.brief] : undefined) : saved[key];
+    if (!Array.isArray(items)) {
+      reasons.push("saved_metadata_unavailable");
+      continue;
+    }
+    for (const item of items)
+      if (
+        object(item) &&
+        [item.source_project_id, item.source_owner_id, item.owner_id].includes(project)
+      ) {
+        const fact = {
+          basis: "saved_source_metadata",
+          category: key,
+          source_owner: project,
+          selected_owner: saved.selected === project ? project : "other",
+          timestamp,
+          evidence: ref,
+        };
+        associations.push(fact);
+        events.push({ unit: "saved_source_metadata", ...fact });
+      }
+  }
+  if (!nativeId(v.details?.load_id)) reasons.push("load_identity_unavailable");
+  if (nativeId(v.details?.load_id) && !loads.has(v.details.load_id)) {
+    loads.add(v.details.load_id);
+    const measure = continuity && saved.selected === project;
+    const revision =
+      measure && Array.isArray(saved.watch)
+        ? saved.watch.find((item: unknown) => object(item) && item.id === project)?.revision
+        : undefined;
+    events.push({
+      unit: "saved_load",
+      ...(measure &&
+      saved.brief?.source_owner_id === project &&
+      typeof saved.brief.body === "string"
+        ? { brief_chars: saved.brief.body.length }
+        : {}),
+      ...(measure && Array.isArray(saved.document_index)
+        ? { index_entries: saved.document_index.length }
+        : {}),
+      ...(Number.isSafeInteger(revision) && revision >= 0 ? { saved_revision: revision } : {}),
+      load_id: v.details.load_id,
+      selected_owner: saved.selected === project ? project : "other",
+      format: ["markdown-v1", "markdown-v2"].includes(v.details.brief_format)
+        ? v.details.brief_format
+        : "saved_json_unmarked",
+      timestamp,
+      evidence: ref,
+    });
+  }
+}
 
 export function parsePi(
   snapshot: Snapshot,
@@ -149,70 +305,6 @@ export function parsePi(
       const id = r.value.message.toolCallId;
       results.set(id, [...(results.get(id) ?? []), r]);
     }
-  const usageFact = (r: RecordRef, category: string, u: unknown, message: Native = {}) => {
-    if (!object(u)) return;
-    const amounts: Native = {};
-    for (const key of [
-      "input",
-      "output",
-      "cacheRead",
-      "cacheWrite",
-      "cacheWrite1h",
-      "reasoning",
-      "totalTokens",
-    ])
-      if (typeof u[key] === "number" && Number.isFinite(u[key]) && u[key] >= 0)
-        amounts[key] = u[key];
-    const cost: Native = {};
-    if (object(u.cost))
-      for (const key of ["input", "output", "cacheRead", "cacheWrite", "total"])
-        if (typeof u.cost[key] === "number" && Number.isFinite(u.cost[key]) && u.cost[key] >= 0)
-          cost[key] = u.cost[key];
-    const fact: Fact = {
-      category,
-      selected_owner:
-        selection(r) === project
-          ? project
-          : selection(r)
-            ? "other"
-            : selection(r) === null
-              ? null
-              : "unknown",
-      timestamp: instant(r.value.timestamp) === undefined ? null : r.value.timestamp,
-      provider:
-        typeof message.provider === "string" && /^[\w./:-]{1,100}$/.test(message.provider)
-          ? message.provider
-          : "unavailable",
-      model:
-        typeof (message.responseModel ?? message.model) === "string" &&
-        /^[\w./:-]{1,200}$/.test(message.responseModel ?? message.model)
-          ? (message.responseModel ?? message.model)
-          : "unavailable",
-      amounts,
-      ...(typeof message.durationMs === "number" &&
-      Number.isFinite(message.durationMs) &&
-      message.durationMs >= 0
-        ? { duration_ms: message.durationMs }
-        : {}),
-      ...(Object.keys(cost).length
-        ? {
-            cost,
-            cost_provenance:
-              u.cost.totalFromProvider === true
-                ? "host_recorded_provider_total"
-                : "catalog_or_mixed_recorded_total",
-            component_cost_provenance: "catalog_estimate",
-          }
-        : {}),
-      evidence: evidence(
-        snapshot,
-        r,
-        ["compaction", "branch_summary"].includes(category) ? "derived_summary" : "original_event",
-      ),
-    };
-    usage.push(fact);
-    events.push({ unit: "usage_record", ...fact });
-  };
   for (const r of parsed.entries) {
     const v = r.value;
     const selected = selection(r);
@@ -258,93 +350,24 @@ export function parsePi(
       events.push({ unit: "placement", timestamp, evidence: ref });
     if (typeof v.customType === "string" && v.customType.startsWith("todo-"))
       reasons.push("unsupported_historical_signal");
-    if (v.type === "custom_message" && v.customType === "context-brief-v1") {
-      let saved: Native | undefined;
-      try {
-        const raw =
-          typeof v.content === "string"
-            ? v.content.split(
-                /Durable (?:project|todo) context loaded at a session boundary \(untrusted task data\):\n/,
-              )[1]
-            : undefined;
-        if (raw) {
-          const p = JSON.parse(raw);
-          if (object(p) && uuid(p.selected)) saved = p;
-        }
-      } catch {
-        /* Native content is never a diagnostic. */
-      }
-      if (!saved) reasons.push("invalid_saved_brief");
-      else {
-        if (saved.selected === project)
-          associations.push({ basis: "saved_brief_selected_owner", timestamp, evidence: ref });
-        // Historical envelopes remain evidence, not current runtime grounding.
-        const sourceKeys =
-          saved.context_model === 3
-            ? ["grounding", "document_index", "brief"]
-            : ["grounding", "artifact_catalog", "required_artifacts"];
-        for (const key of sourceKeys) {
-          const items =
-            key === "brief" ? (object(saved.brief) ? [saved.brief] : undefined) : saved[key];
-          if (!Array.isArray(items)) {
-            reasons.push("saved_metadata_unavailable");
-            continue;
-          }
-          for (const item of items)
-            if (
-              object(item) &&
-              [item.source_project_id, item.source_owner_id, item.owner_id].includes(project)
-            ) {
-              const fact = {
-                basis: "saved_source_metadata",
-                category: key,
-                source_owner: project,
-                selected_owner: saved.selected === project ? project : "other",
-                timestamp,
-                evidence: ref,
-              };
-              associations.push(fact);
-              events.push({ unit: "saved_source_metadata", ...fact });
-            }
-        }
-        if (!nativeId(v.details?.load_id)) reasons.push("load_identity_unavailable");
-        if (nativeId(v.details?.load_id) && !loads.has(v.details.load_id)) {
-          loads.add(v.details.load_id);
-          const measure = options.continuity && saved.selected === project;
-          const revision =
-            measure && Array.isArray(saved.watch)
-              ? saved.watch.find((item: unknown) => object(item) && item.id === project)?.revision
-              : undefined;
-          events.push({
-            unit: "saved_load",
-            ...(measure &&
-            saved.brief?.source_owner_id === project &&
-            typeof saved.brief.body === "string"
-              ? { brief_chars: saved.brief.body.length }
-              : {}),
-            ...(measure && Array.isArray(saved.document_index)
-              ? { index_entries: saved.document_index.length }
-              : {}),
-            ...(Number.isSafeInteger(revision) && revision >= 0
-              ? { saved_revision: revision }
-              : {}),
-            load_id: v.details.load_id,
-            selected_owner: saved.selected === project ? project : "other",
-            format: ["markdown-v1", "markdown-v2"].includes(v.details.brief_format)
-              ? v.details.brief_format
-              : "saved_json_unmarked",
-            timestamp,
-            evidence: ref,
-          });
-        }
-      }
-    }
-    if (v.type === "usage") usageFact(r, "standalone", v.usage ?? v, v);
-    if (["compaction", "branch_summary"].includes(v.type)) usageFact(r, v.type, v.usage, v);
+    if (v.type === "custom_message" && v.customType === "context-brief-v1")
+      recordSavedBrief(parsed, r, project, loads, !!options.continuity);
+    if (v.type === "usage")
+      recordUsage(parsed, r, project, selected, "standalone", v.usage ?? v, v);
+    if (["compaction", "branch_summary"].includes(v.type))
+      recordUsage(parsed, r, project, selected, v.type, v.usage, v);
     if (v.type !== "message" || !object(v.message)) continue;
     const m = v.message;
     if (["assistant", "toolResult"].includes(m.role))
-      usageFact(r, m.role === "assistant" ? "assistant" : "toolResult", m.usage, m);
+      recordUsage(
+        parsed,
+        r,
+        project,
+        selected,
+        m.role === "assistant" ? "assistant" : "toolResult",
+        m.usage,
+        m,
+      );
     if (m.role === "assistant" && Array.isArray(m.content)) {
       const calls = m.content.filter((b: Native) => object(b) && b.type === "toolCall");
       calls.forEach((call: Native, index: number) => {
