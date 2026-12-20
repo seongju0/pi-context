@@ -1,6 +1,6 @@
 # Pi Adapter (`src/pi/`)
 
-In-process Pi extension registering the 7 Context tools, `/context` command, prompt-cache-stable brief anchoring, compaction preservation, and scoped subagent artifact reader. Session tasks (`task` / `/task`) are decoupled.
+The Pi extension registers seven tools and `/context`. It keeps the Brief stable between requests and reloads it after compaction.
 
 ## Installation
 
@@ -35,11 +35,11 @@ Keep the checkout intact; the skill resolves its [read-only CLI](../usage/README
 
 Pi loads [index.ts](index.ts) from the package or a direct adapter link. [register.ts](register.ts) connects the seven tools, `/context`, lifecycle hooks, footer and confirmation dialogs.
 
-| Owner         | What survives a restart                                                                                                                                 |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| SQLite        | Project memory shared across sessions                                                                                                                   |
-| Pi journal    | Selection, placement anchors, compaction markers and preservation receipts via `pi.appendEntry()`; Briefs, notices and requests as `context-*` messages |
-| Child session | Its own [selection and access](#subagent-context-access), never a copied parent attachment                                                              |
+| Owner          | What survives a restart                                                                                                                                 |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SQLite         | Project memory shared across sessions                                                                                                                   |
+| Pi journal     | Selection, placement anchors, compaction markers and preservation receipts via `pi.appendEntry()`; Briefs, notices and requests as `context-*` messages |
+| Other sessions | Share saved project memory through the [same store](#working-across-sessions), not attachments or permissions                                           |
 
 [External links](../core/README.md#external-project-links) are metadata. Use separately authorized tools for provider actions. The retired `/context sync` only reports a diagnostic.
 
@@ -166,32 +166,13 @@ formatted `todo` string. Old hosts receive legacy status only without opt-in;
 old extensions provide no structured header. This protocol does not install
 or reload either side.
 
-## Subagent Context Access
+## Working across sessions
 
-### Ordinary new children
+Give another session the project ID, task and permissions. Include any unsaved decisions or specific sources it needs. It can attach the same project with `context_session` and read the Brief and topics directly. Each session restores its own selection. Across worktrees, use an absolute `CONTEXT_STORE_PATH` if you override the default.
 
-With the matching full-tool launcher, children discover Context through shared global and target-worktree configuration/trust. Updating Context alone does not activate that launcher. See the launcher's README for startup prerequisites, CLI resource choices, trust handling, dialogs, nesting and transport/stop limits.
+If the assignment is read-only, report findings without saving, adding questions or acknowledging reconciliation. A preservation reminder doesn't change that scope. In particular, `needs_approval` writes a question.
 
-When Context is configured, the child receives its normal tools and lifecycle hooks, starts detached, and attaches only within its assignment. Reopen restores the child's own selection, never the parent's. Relative store configuration follows the target cwd; intentionally shared nondefault stores should use an absolute `CONTEXT_STORE_PATH`. No automatic attach/create, migration or copied approval state occurs.
-
-Tool availability is not write authority. For an assignment that forbids Context mutation, return unsaved findings to the parent instead of saving, adding questions or acknowledging reconciliation. In particular, `needs_approval` writes a question and is not a harmless read-only fallback; never falsely acknowledge `no_change`. This is an instructional scope boundary, **not mechanical enforcement**. Normal preservation can still request an extra `continue: true` turn near its threshold, even for a no-write assignment. Hook emission alone does not change project revision/questions; native compaction still takes priority.
-
-### Legacy saved children only
-
-New spawns reject removed `contextArtifacts`, `web` and `mcpServers` inputs before effects. They cannot opt into the old restricted mode. Reopening an old snapshot does not widen its tools or grants: the launcher regenerates the captured wrapper, preserving exact pins and root restrictions without migration/backfill. The retained boundary is:
-
-```text
-Parent (Pi)                               Child Subagent (isolated Pi RPC)
-  prepareArtifactDelegation(grants)  ──►  scopedArtifactReader(delegation)
-  (delegation.ts → core/projects/delegation)       (reader.ts → ONLY context_document read)
-                                          └─ readOnly SQLite, fixed UUIDs + expected_version
-```
-
-`src/pi/` retains the stable three-file public surface for ordinary discovery and legacy consumers:
-
-- `index.ts` — Pi extension entry (`registerContext(pi)`)
-- `delegation.ts` — re-export of `src/core/projects/delegation.ts`
-- `reader.ts` — `scopedArtifactReader(delegation)` extension factory
+An ordinary attachment does **not** enforce read-only access. The separate legacy [scoped reader](reader.ts) permits only assigned document reads at fixed owner, document and version pins. It never substitutes a full attachment when a grant fails.
 
 ## Module Ownership
 

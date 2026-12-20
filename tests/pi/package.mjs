@@ -651,7 +651,7 @@ try {
     assert.match(text, /before it knows what to look for/);
     assert.match(text, /Compare scope and dates before merging/);
     assert.match(text, /If your assignment forbids Context mutation/);
-    assert.match(text, /return unsaved findings to the parent/);
+    assert.match(text, /report unsaved findings/);
     assert.match(text, /needs_approval, which writes a question/);
     assert.match(text, /Never falsely acknowledge no_change/);
     assert.match(text, /Brief\/owning topic with context_document/);

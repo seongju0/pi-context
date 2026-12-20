@@ -1085,11 +1085,9 @@ try {
   ])
     assert.match(context.messages.at(-1).content, step);
   assert.doesNotMatch(context.messages.at(-1).content, /Observe.*current_state/);
-  assert.match(context.messages.at(-1).content, /With the matching full-tool native launcher/);
-  assert.match(context.messages.at(-1).content, /normal tools, including Context when configured/);
-  assert.match(context.messages.at(-1).content, /Updating Context alone does not activate/);
-  assert.match(context.messages.at(-1).content, /do not inherit the parent's Context attachment/);
-  assert.match(context.messages.at(-1).content, /return unsaved findings to the parent/);
+  assert.match(context.messages.at(-1).content, /report missing or conflicting sources/);
+  assert.match(context.messages.at(-1).content, /Attachment does not transfer approvals/);
+  assert.match(context.messages.at(-1).content, /report unsaved findings/);
   assert.match(context.messages.at(-1).content, /needs_approval, which writes a question/);
   assert.match(context.messages.at(-1).content, /Never falsely acknowledge no_change/);
   // A malformed unrelated owner must not prevent an attached session from watching its own scope.
