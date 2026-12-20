@@ -216,7 +216,7 @@ export const toolSchemas = {
       status: enumOf(statuses),
       selector: str(),
       view: enumOf(["active", "full"]),
-      type: enumOf(["simple", "project"]),
+      type: enumOf(["project"]),
       title: str(300),
       outcome: str(3000),
       parent: str(),

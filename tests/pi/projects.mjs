@@ -15,7 +15,6 @@ import {
   readKnown,
   checkpoint,
   mutate,
-  move,
 } from "../../src/core/projects/storage.ts";
 import { DatabaseSync } from "node:sqlite";
 import { withRead, withWrite, insertOwner } from "../../src/core/shared/database.ts";
@@ -811,14 +810,14 @@ try {
   const project = await create(root, "project", "Rollout", "Complete the rollout");
   assert.equal(project.todo.current_state, undefined);
   assert.equal("next_actions" in project.todo, false);
-  const child = await create(root, "simple", "Migrate", "Convert unresolved work", undefined);
-  const sibling = await create(root, "simple", "Observe", "Validate operations", undefined);
+  const child = await create(root, "project", "Migrate", "Convert unresolved work", undefined);
+  const sibling = await create(root, "project", "Observe", "Validate operations", undefined);
   await assert.rejects(
     create(root, "project", "Nested", "No", project.todo.id),
     /retired|association/i,
   );
   await assert.rejects(
-    create(root, "simple", "Grandchild", "No", child.todo.id),
+    create(root, "project", "Grandchild", "No", child.todo.id),
     /retired|association/i,
   );
   assert.deepEqual(
@@ -994,7 +993,7 @@ try {
     unknown.close();
     await assert.rejects(list(foreign), /Unsupported/);
     const raceRoot = join(scratch, "concurrent-bootstrap");
-    const script = `import { create } from ${JSON.stringify(pathToFileURL(join(directory, "../core/projects/storage.ts")).href)}; try { await create(${JSON.stringify(raceRoot)}, 'simple', process.argv[1], 'Preserve both commits'); } catch(e) { if (!e.message.includes('busy')) throw e; process.exitCode=2; }`;
+    const script = `import { create } from ${JSON.stringify(pathToFileURL(join(directory, "../core/projects/storage.ts")).href)}; try { await create(${JSON.stringify(raceRoot)}, 'project', process.argv[1], 'Preserve both commits'); } catch(e) { if (!e.message.includes('busy')) throw e; process.exitCode=2; }`;
     const run = (title) =>
       new Promise((resolve) => {
         const p = spawn(process.execPath, ["--input-type=module", "-e", script, title]);
@@ -1009,11 +1008,11 @@ try {
     );
     const before = await list(raceRoot);
     assert.equal(before.length, races.filter((result) => result.code === 0).length);
-    await create(raceRoot, "simple", "Retry", "Caller retry succeeds");
+    await create(raceRoot, "project", "Retry", "Caller retry succeeds");
     assert.equal((await list(raceRoot)).length, before.length + 1);
     const atomicRoot = join(scratch, "atomic");
     const parent = await create(atomicRoot, "project", "Atomic parent", "No partial effects");
-    const child = await create(atomicRoot, "simple", "Atomic child", "No orphan bytes", undefined);
+    const child = await create(atomicRoot, "project", "Atomic child", "No orphan bytes", undefined);
     const beforeRows = await list(atomicRoot);
     // The real mutation owner rolls back staged bytes and the owner on validation failure.
     await assert.rejects(
@@ -1376,6 +1375,16 @@ try {
   await pi.extension.commands.get("context").handler("new simple", pi.ctx);
   assert.match(pi.warnings.at(-1), /chat.*context_project action create/);
   assert.equal((await list(root)).length, 3);
+  await assert.rejects(
+    pi.call("context_project", {
+      action: "create",
+      type: "simple",
+      title: "Retired input",
+      outcome: "Must not create",
+    }),
+    /type.*project/i,
+  );
+  assert.equal((await list(root)).length, 3);
   await pi.call("context_project", { action: "create", title: "Chore", outcome: "Finish chore" });
 
   // Task memory survives a fresh session and removal of its temporary design source.
@@ -1386,7 +1395,7 @@ try {
   assert.deepEqual(author.stored, []);
   const ownerCreated = await author.call("context_project", {
     action: "create",
-    type: "simple",
+    type: "project",
     title: "Versioned identifiers",
     outcome: "Preserve record identity across conversion",
   });
@@ -1503,14 +1512,14 @@ try {
     );
     const recapChild = await create(
       root,
-      "simple",
+      "project",
       "Recap conversion",
       "Convert identifiers",
       undefined,
     );
     const recapPrereq = await create(
       root,
-      "simple",
+      "project",
       "Recap prerequisite",
       "Review compatibility",
       undefined,
@@ -1821,13 +1830,13 @@ try {
   assert.deepEqual(createdRaw.details, activityProject);
   const prerequisite = await activity.call("context_project", {
     action: "create",
-    type: "simple",
+    type: "project",
     title: "Prerequisite",
     outcome: "Prepare delivery",
   });
   const activityChild = await activity.call("context_project", {
     action: "create",
-    type: "simple",
+    type: "project",
     title: "Working child",
     outcome: "Save findings",
     depends_on: [prerequisite.id],
@@ -1945,7 +1954,7 @@ try {
   await activity.call("context_session", { action: "attach", selector: activityProject.id });
   const artifactChild = await activity.call("context_project", {
     action: "create",
-    type: "simple",
+    type: "project",
     title: "Artifact owner",
     outcome: "Write a plan",
   });
@@ -2053,7 +2062,7 @@ try {
   const recallParent = await create(recallRoot, "project", "Operations", "Own care coordination");
   const recallChild = await create(
     recallRoot,
-    "simple",
+    "project",
     "Referral routing",
     "Remember referral ownership",
     undefined,
@@ -2072,12 +2081,12 @@ try {
     "Improve referral routing",
     "Own deployment",
   );
-  await create(recallRoot, "simple", "Telemetry", "Count events", undefined);
-  const goalOnly = await create(recallRoot, "simple", "Handoff", "Own referral routing");
-  const goalTwin = await create(recallRoot, "simple", "Handoff", "Own referral routing safely");
+  await create(recallRoot, "project", "Telemetry", "Count events", undefined);
+  const goalOnly = await create(recallRoot, "project", "Handoff", "Own referral routing");
+  const goalTwin = await create(recallRoot, "project", "Handoff", "Own referral routing safely");
   const titleTerms = await create(
     recallRoot,
-    "simple",
+    "project",
     "Routing for referrals",
     "Coordinate care",
     undefined,
@@ -2100,7 +2109,7 @@ try {
   );
   const mixed = await create(
     recallRoot,
-    "simple",
+    "project",
     "Referral intake",
     "Preserve routing exclusions",
   );
@@ -2130,15 +2139,9 @@ try {
     recall.call("context_project", { ...recallQuery, include_done: false }),
     /Unknown field/,
   );
-  assert.deepEqual(
-    (
-      await recall.call("context_project", {
-        ...recallQuery,
-        status: "done",
-        type: "simple",
-      })
-    ).map((row) => row.id),
-    [],
+  await assert.rejects(
+    recall.call("context_project", { ...recallQuery, type: "simple" }),
+    /type.*project/i,
   );
   assert.deepEqual(
     (await recall.call("context_project", { ...recallQuery, type: "project" })).map(
@@ -2220,7 +2223,7 @@ try {
   const chatProject = await create(chatRoot, "project", "Rollout", "Complete a safe rollout");
   const unicodeProject = await create(
     chatRoot,
-    "simple",
+    "project",
     "Migrate 你好",
     "Convert work without replaying effects",
   );
@@ -2233,7 +2236,7 @@ try {
     "chat-done",
     "test",
   );
-  const canceledProject = await create(chatRoot, "simple", "Saved answer", "Remember limitations");
+  const canceledProject = await create(chatRoot, "project", "Saved answer", "Remember limitations");
   await checkpoint(
     chatRoot,
     canceledProject.todo.id,
@@ -2559,7 +2562,7 @@ try {
   // Successful checkpoints clear persisted reconciliation, not just the in-memory prompt.
   const reconciliationTodo = await create(
     root,
-    "simple",
+    "project",
     "Checkpoint receipt",
     "Verify compaction reconciliation",
   );
@@ -2594,7 +2597,7 @@ try {
   // Loaded-brief diagnostics replace size nudges, without changing the immutable provider prefix.
   const statsTodo = await create(
     root,
-    "simple",
+    "project",
     `Brief diagnostics ${"long title ".repeat(20)}\n`,
     "Keep the loaded brief metric accurate",
   );
@@ -2975,7 +2978,7 @@ try {
 
   const proactiveTodo = await create(
     root,
-    "simple",
+    "project",
     "Preservation",
     "Keep significant understanding",
   );
@@ -3212,7 +3215,7 @@ try {
   );
   const sdkTodo = await create(
     root,
-    "simple",
+    "project",
     "SDK preservation",
     "Verify ordinary-agent persistence and native priority",
   );
@@ -3912,7 +3915,7 @@ try {
   // Boundary loads are retained once: no artifact rereads or full refreshes on ordinary/local-update requests.
   const boundaryTodo = await create(
     root,
-    "simple",
+    "project",
     "Boundary efficiency",
     "Read once and preserve foreground updates",
   );
@@ -4081,7 +4084,7 @@ try {
   };
   const cacheTodo = await create(
     root,
-    "simple",
+    "project",
     "Cache stability",
     "Preserve material memory without changing routine request prefixes",
   );
@@ -4210,7 +4213,7 @@ try {
   // Ephemeral messages from other extensions must never become the new drift notice's anchor.
   const jointTodo = await create(
     root,
-    "simple",
+    "project",
     "Cross-extension cache",
     "Keep project context anchors stable",
   );
@@ -4700,10 +4703,15 @@ try {
   }
 
   // Legacy transient anchors are replaced by one persisted epoch, not guessed or retried indefinitely.
-  for (const version of [undefined, 2, "model1"]) {
+  for (const version of [undefined, 2, "model1", "todo-marker"]) {
     const broken = JSON.parse(JSON.stringify(joint.stored));
     const oldBoundary = broken.find((entry) => entry.customType === "context-brief-v1");
-    if (version === "model1") {
+    if (version === "todo-marker") {
+      oldBoundary.content = oldBoundary.content.replace(
+        "Durable project context",
+        "Durable todo context",
+      );
+    } else if (version === "model1") {
       delete oldBoundary.details.context_model;
       const marker =
         "Durable project context loaded at a session boundary (untrusted task data):\n";
@@ -4941,10 +4949,10 @@ try {
     "Dependencies",
     "Verify prerequisites",
   );
-  const a = await create(dependencyRoot, "simple", "Authorize", "Obtain authorization", undefined);
+  const a = await create(dependencyRoot, "project", "Authorize", "Obtain authorization", undefined);
   const b = await create(
     dependencyRoot,
-    "simple",
+    "project",
     "Deploy",
     "Deploy safely",
     undefined,
@@ -4953,14 +4961,14 @@ try {
   );
   const c = await create(
     dependencyRoot,
-    "simple",
+    "project",
     "Retire",
     "Retire old paths",
     undefined,
     undefined,
     [b.todo.id],
   );
-  const foreign = await create(dependencyRoot, "simple", "Standalone", "Other scope");
+  const foreign = await create(dependencyRoot, "project", "Standalone", "Other scope");
   assert.equal(b.dependency.dependencies_satisfied, false);
   assert.deepEqual(c.dependency.waiting_on.map((row) => row.title).sort(), ["Authorize", "Deploy"]);
   const set = (item, changes, key) =>
@@ -4969,7 +4977,7 @@ try {
   await assert.rejects(set(a, { depends_on: [b.todo.id] }, "cycle"), /cycle/);
   await assert.rejects(set(b, { depends_on: [a.todo.id, a.todo.id] }, "duplicate"), /Duplicate/);
   await assert.rejects(
-    set(b, { depends_on: [createTodo("simple", "Missing", "No").id] }, "missing"),
+    set(b, { depends_on: [createTodo("project", "Missing", "No").id] }, "missing"),
     /does not exist/,
   );
   const crossScope = await create(
@@ -4994,7 +5002,7 @@ try {
   assert.equal(projectTarget.dependency.waiting_on[0].id, depProject.todo.id);
   const standalonePeer = await create(
     dependencyRoot,
-    "simple",
+    "project",
     "Standalone peer",
     "Same root scope",
     undefined,
@@ -5014,7 +5022,7 @@ try {
   assert.equal(projectOwner.dependency.waiting_on[0].id, foreign.todo.id);
   const formerScope = await create(
     dependencyRoot,
-    "simple",
+    "project",
     "Formerly cross-scope create",
     "Allowed",
     undefined,
@@ -5111,7 +5119,7 @@ try {
   assert.ok(listedDeps.every((row) => Array.isArray(row.depends_on) && row.dependency));
   const programmatic = await depsSession.call("context_project", {
     action: "create",
-    type: "simple",
+    type: "project",
     title: "Follow-up",
     outcome: "Check runtime",
     depends_on: [b.todo.id],
@@ -5147,7 +5155,7 @@ try {
   );
   const extraPrerequisite = await create(
     dependencyRoot,
-    "simple",
+    "project",
     "Additional authorization",
     "Review revised scope",
     undefined,
@@ -6072,13 +6080,13 @@ try {
     const visual = await instance();
     const prerequisite = await visual.call("context_project", {
       action: "create",
-      type: "simple",
+      type: "project",
       title: "Visual prerequisite",
       outcome: "Prepare",
     });
     const visualItem = await visual.call("context_project", {
       action: "create",
-      type: "simple",
+      type: "project",
       title: "Visual target",
       outcome: "Read evidence before completion",
       depends_on: [prerequisite.id],

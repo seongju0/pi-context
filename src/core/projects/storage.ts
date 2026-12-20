@@ -92,7 +92,7 @@ export async function locate(root: string, selector: string): Promise<Located> {
 }
 export async function create(
   root: string,
-  type: "simple" | "project",
+  type: Todo["type"],
   title: string,
   outcome: string,
   parent?: string,
@@ -125,10 +125,9 @@ export async function create(
     signal,
   );
 }
-export { move, prepareMove, type MoveInput } from "./retired-inputs.ts";
 function saveUpdate(db: DatabaseSync, rows: Located[], item: Located) {
   updateOwner(db, item);
-  return { ...effects(rows, item), updated_parent: undefined };
+  return effects(rows, item);
 }
 export type MutationContext = {
   rows: Located[];

@@ -1166,13 +1166,17 @@ try {
   );
   // Global DAG, transitive completion and no association status effects.
   await assert.rejects(
-    storage.create(f.root, "simple", "Rejected nested", "Goal", f.parent.id),
+    storage.create(f.root, "project", "Rejected nested", "Goal", f.parent.id),
     /retired/,
   );
+  const core = await import("../../src/core/index.ts");
+  assert.equal("move" in core, false);
+  assert.equal("prepareMove" in core, false);
   await assert.rejects(
-    storage.move(f.root, { id: f.external.id, parent: f.parent.id, revision: 1 }),
-    /retired/,
+    storage.create(f.root, "simple", "Retired type", "Must not create"),
+    /Invalid project type/,
   );
+  assert.throws(() => core.search(rows, "test", undefined, "simple"), /Invalid project type/);
   let external = await storage.checkpoint(
     f.root,
     f.external.id,
@@ -1181,6 +1185,7 @@ try {
     "external-wait",
     "test",
   );
+  assert.equal("updated_parent" in external, false);
   assert.equal(external.todo.status, "in_progress", "start allowed while waiting");
   await assert.rejects(
     storage.checkpoint(

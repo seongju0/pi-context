@@ -231,8 +231,8 @@ export function validate(source: Todo): Todo {
   return todo;
 }
 
-export function createTodo(type: "simple" | "project", title: string, outcome: string): Todo {
-  if (!["simple", "project"].includes(type)) throw new Error("Invalid project type");
+export function createTodo(type: Todo["type"], title: string, outcome: string): Todo {
+  if (type !== "project") throw new Error("Invalid project type");
   const now = new Date().toISOString();
   return validate({
     version: 5,

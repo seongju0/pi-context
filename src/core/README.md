@@ -35,6 +35,8 @@ These version numbers describe different contracts, not successive names for one
 | Persistent store   | SQLite schema4 / Project5 (`user_version=4`, store `context_model=5`)            | Only the current schema is supported. Unsupported stores are rejected, never upgraded automatically.                                                                                                                                    |
 | Loaded orientation | `context_model:3`                                                                | Brief/index/one-hop grounding envelope described [below](#read-load-and-edit); distinct from the store's `context_model` marker.                                                                                                        |
 
+**Project type:** Omit `type` or use `project` for create and search. Both reject `simple`; historical `legacy.type` is provenance, not a filter. Core callers should drop `move`, `prepareMove`, `MoveInput` and `updated_parent`. Use explicit links for relationships. List and search retain nullable parent fields.
+
 Editing or installing this checkout does not activate a host or prove live adoption. Coordinate client reload/reconnect and fresh orientation separately. Pi refreshes older marked boundaries to API6 through its normal restore/request path; callers that used top-level `todo` or `documents` from writes must switch to flat receipt fields or explicit reads. There is no legacy write response mode. See [older stores](#older-stores) for compatibility and [Pi session recovery](../pi/README.md#resume-sessions-after-the-label-cleanup) for retired journal labels.
 
 ## SQLite schema4 / Project5 invariants

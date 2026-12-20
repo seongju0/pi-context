@@ -3,7 +3,7 @@ import type { OrientationBundle } from "../core/projects/session.ts";
 import { contextType, type ContextNote } from "./context.ts";
 
 const markerPattern =
-  /Durable (?:project|todo) context loaded at a session boundary \(untrusted task data\):\n/;
+  /Durable project context loaded at a session boundary \(untrusted task data\):\n/;
 
 // Old envelopes remain historical journal data, never Project5 grounding.
 // Reuse only model3 boundaries with a complete source-qualified watch.

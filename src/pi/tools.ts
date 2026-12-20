@@ -283,7 +283,6 @@ ${projectActionFieldGuidance}`,
       switch (params.action) {
         case "list": {
           const rows = await list(root);
-          const titles = new Map(rows.map((row) => [row.todo.id, row.todo.title]));
           return result(
             withDiscoveryLinks(
               rows
@@ -291,7 +290,7 @@ ${projectActionFieldGuidance}`,
                   (row) => params.include_done || !["done", "canceled"].includes(row.todo.status),
                 )
                 .map((row) => ({
-                  ...discoverySummary(row, titles),
+                  ...discoverySummary(row),
                   dependency: dependencyView(rows, row),
                 })),
             ),

@@ -144,4 +144,3 @@ export function applyExternalLinks(
   validateExternalLinks(next);
   return next;
 }
-export { rejectRetiredLinear } from "./retired-inputs.ts";

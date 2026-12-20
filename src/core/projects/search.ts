@@ -2,12 +2,12 @@ import type { Todo } from "./state.ts";
 import type { Located } from "./storage.ts";
 import { summary } from "./session.ts";
 
-export function discoverySummary(item: Located, titles: ReadonlyMap<string, string>) {
+export function discoverySummary(item: Located, titles?: ReadonlyMap<string, string>) {
   return {
     ...summary(item),
     outcome: item.todo.outcome,
     parent_id: item.parent_id ?? null,
-    parent_title: item.parent_id ? titles.get(item.parent_id)! : null,
+    parent_title: item.parent_id ? (titles?.get(item.parent_id) ?? null) : null,
   };
 }
 
@@ -23,13 +23,13 @@ export function search(
   status?: Todo["status"],
   type?: Todo["type"],
 ) {
+  if (type !== undefined && type !== "project") throw new Error("Invalid project type");
   const phrase = normalize(query);
   if (!phrase) throw new Error("query must contain letters or numbers");
   const terms = phrase.split(" ");
-  const titles = new Map(rows.map((row) => [row.todo.id, row.todo.title]));
   const matches = [];
   for (const row of rows) {
-    if ((status && row.todo.status !== status) || (type && row.todo.type !== type)) continue;
+    if (status && row.todo.status !== status) continue;
     const title = normalize(row.todo.title),
       goal = normalize(row.todo.outcome);
     if (!terms.every((term) => title.includes(term) || goal.includes(term))) continue;
@@ -50,5 +50,5 @@ export function search(
       a.title.localeCompare(b.title) ||
       a.row.todo.id.localeCompare(b.row.todo.id),
   );
-  return matches.map(({ row, matched_in }) => ({ ...discoverySummary(row, titles), matched_in }));
+  return matches.map(({ row, matched_in }) => ({ ...discoverySummary(row), matched_in }));
 }

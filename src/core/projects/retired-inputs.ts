@@ -23,20 +23,3 @@ export function rejectRetiredProject4Changes(input: unknown) {
       "Project4 findings, decisions and references are retired; read and update the Brief or owning topic with context_document. Read the source archive for historical provenance; use questions for unresolved approval needs.",
     );
 }
-
-// Preserve the exported failure contract without putting nesting back into storage.
-export type MoveInput = { id: string; parent: string; revision: number };
-export async function prepareMove(_root: string, _input: MoveInput): Promise<never> {
-  throw new Error(
-    "Project nesting/move is retired; use context_link to associate independent projects",
-  );
-}
-export async function move(
-  _root: string,
-  _input: MoveInput,
-  _signal?: AbortSignal,
-): Promise<never> {
-  throw new Error(
-    "Project nesting/move is retired; use context_link to associate independent projects",
-  );
-}

@@ -163,10 +163,9 @@ export async function contextOperation(root: string, input: unknown) {
   if (input.action !== "list" && input.action !== "search")
     throw new Error("Session actions belong to the Context adapter");
   const rows = await list(root);
-  const titles = new Map(rows.map((row) => [row.todo.id, row.todo.title]));
   const projectSummary = (row: (typeof rows)[number]) => ({
     kind: "project" as const,
-    ...discoverySummary(row, titles),
+    ...discoverySummary(row),
     read: { tool: "context_project", action: "read", selector: row.todo.id, view: "active" },
   });
   const kind = input.kind ?? (input.action === "list" ? "project" : "all");
