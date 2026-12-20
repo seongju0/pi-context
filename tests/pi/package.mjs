@@ -637,7 +637,9 @@ try {
     preparation.messagesToSummarize.at(-1).content[0].text,
     /not permission to execute work/,
   );
-  assert.deepEqual(preparation.messagesToSummarize.at(-1), preparation.turnPrefixMessages.at(-1));
+  assert.deepEqual(preparation.turnPrefixMessages, [
+    { role: "user", content: "Reopened choice", timestamp: 2 },
+  ]);
   await emitBoundary("session_compact", { reason: "manual" });
   const postCompaction = await emitBoundary("context", {
     messages: journal.buildSessionContext().messages,
@@ -658,6 +660,9 @@ try {
     assert.match(text, /context_project update only for metadata\/questions/);
     assert.match(text, /draft\/sign-off\/reopened attribution beside the owning claims/);
     assert.match(text, /document save needs no empty checkpoint/);
+    assert.match(text, /Resume unfinished work only within the user's current authorization/);
+    assert.match(text, /Honor pauses and approval gates/);
+    assert.doesNotMatch(text, /not authorization to continue implementation/);
     assert.doesNotMatch(
       text,
       /update changed findings\/decisions under existing gates|then context_project update this selected owner/i,

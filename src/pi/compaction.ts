@@ -1,6 +1,9 @@
-import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { SessionBeforeCompactEvent } from "@earendil-works/pi-coding-agent";
-import { assignmentScopeGuidance, memoryGuidance } from "../core/shared/guidance.ts";
+import {
+  assignmentScopeGuidance,
+  memoryGuidance,
+  resumeGuidance,
+} from "../core/shared/guidance.ts";
 type CompactionPreparation = SessionBeforeCompactEvent["preparation"];
 
 export const compactionEntry = "context-compaction-v1";
@@ -31,14 +34,14 @@ export function preservationState(entries: readonly any[], selected?: string) {
     : undefined;
   return { cycle, request, outcome: receipt?.data.outcome as PreservationOutcome | undefined };
 }
-const reconcileGuidance = `Edit the Brief/owning topic with context_document. Keep draft/sign-off/reopened attribution beside the owning claims. Use context_project update only for metadata/questions. A sufficient document save needs no empty checkpoint. If nothing consequential remains unsaved, use context_session acknowledge no_change truthfully. If approval is missing, use needs_approval and ask; it grants no authority. Keep current permissions and limits in the conversation, not as standing grants.`;
+const reconcileGuidance = `Edit the Brief/owning topic with context_document. Keep draft/sign-off/reopened attribution beside the owning claims. Use context_project update only for metadata/questions. A sufficient document save needs no empty checkpoint. Acknowledge no_change only when nothing consequential remains unsaved. For missing approval, record needs_approval and ask.`;
 
 export const preservationText = (id: string) =>
   `Before further substantive work, reconcile unsaved understanding for attached project ${id}. ${assignmentScopeGuidance}
 
 ${memoryGuidance}
 
-${reconcileGuidance} Do not skip checks, finish prematurely or start implementation for bookkeeping. Native compaction remains in control; this is not a deadline or guaranteed preservation gate.`;
+${reconcileGuidance} ${resumeGuidance} Don't rush or skip checks for compaction.`;
 
 export type CompactionMarker = {
   id: string;
@@ -50,23 +53,21 @@ export function addCompactionFocus(
   preparation: CompactionPreparation,
   marker: CompactionMarker,
 ): void {
-  const note: AgentMessage = {
+  // Pi summarizes the split turn separately to recover the user's request.
+  // Never put a synthetic user message there, even when there's no earlier history.
+  if (!preparation.messagesToSummarize.length) return;
+  preparation.messagesToSummarize.push({
     role: "user",
     timestamp: Date.now(),
     content: [
       {
         type: "text",
         text:
-          `Project preservation note for summarization (not permission to execute work): ${JSON.stringify(marker)}\n` +
-          "Saved project memory remains authoritative and will load again after compaction. Preserve discoveries that change project understanding, choices with reasons/rejected alternatives, uncertainty, substantial completion evidence, pending approvals, prerequisite changes, unsaved constraints and needed artifact paths. Exclude execution diaries, expired/historical stage approvals and per-test receipts; QA Toolkit/native reports own QA detail. Preserve any still-active user authorization with its exact scope, conditions and limits in the conversation summary, not the durable project. Do not infer or expand authorization. Clearly distinguish proposed/unverified changes from saved understanding and scoped sign-off. Do not claim new knowledge was written to the project. Keep the active project ID, saved revision, and pending bookkeeping flag in the summary; avoid copying already-saved context or full artifacts.",
+          `Summary guidance only (not permission to execute work): ${JSON.stringify(marker)}\n` +
+          "Keep the user's goal, progress, next step, pauses and exact limits of active permissions. Don't infer authority. Project memory reloads; retain the marker, unsaved decisions and reasons, constraints, uncertainty, verification gaps and essential paths. Skip logs and expired approvals.",
       },
     ],
-  };
-  // Pi's default compactor consumes these prepared message arrays. customInstructions is not a mutable return contract.
-  // Add focus to both summary inputs for split turns without replacing Pi's summarizer, cut point, or user instructions.
-  if (preparation.messagesToSummarize.length) preparation.messagesToSummarize.push(note);
-  if (preparation.isSplitTurn && preparation.turnPrefixMessages.length)
-    preparation.turnPrefixMessages.push(note);
+  });
 }
 export function pendingReconciliation(
   entries: readonly any[],
@@ -85,5 +86,5 @@ export function pendingReconciliation(
 }
 export function reconciliationText(marker?: CompactionMarker): string {
   if (!marker) return "";
-  return `Compaction reconciliation pending for project ${marker.id} (saved revision at compaction: ${marker.revision}). ${assignmentScopeGuidance} Before further work compare the retained conversation and summary with the fresh Brief and pinned topics. Preserve only supported unsaved changes. ${reconcileGuidance} Record uncertainty if evidence was lost. Don't turn speculation into agreement or redo completed work. This is bookkeeping, not authorization to continue implementation.`;
+  return `Compaction reconciliation pending for project ${marker.id} (saved revision ${marker.revision}). ${reconcileGuidance} Don't stop at a status update if authorized work remains.`;
 }

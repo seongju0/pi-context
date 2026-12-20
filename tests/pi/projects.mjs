@@ -2423,10 +2423,9 @@ try {
       signal: new AbortController().signal,
     });
     assert.equal(beforeResult, undefined); // We do not replace/cancel Pi's compactor.
-    for (const messages of [prep.messagesToSummarize, prep.turnPrefixMessages]) {
-      assert.equal(messages.length, 2);
-      assert.match(messages.at(-1).content[0].text, /pending.*true/);
-    }
+    assert.deepEqual(prep.turnPrefixMessages, preparation(true).turnPrefixMessages);
+    assert.equal(prep.messagesToSummarize.length, 2);
+    assert.match(prep.messagesToSummarize.at(-1).content[0].text, /pending.*true/);
     await compacting.emit("session_compact", { reason, willRetry: reason === "overflow" });
     assert.equal(
       pendingReconciliation(compacting.stored, sibling.todo.id).revision,
@@ -2488,8 +2487,20 @@ try {
       acknowledgedContext.messages.at(-1).content,
       /Compaction reconciliation pending/,
     );
+    assert.match(acknowledgedContext.messages.at(-1).content, /Resume unfinished work/);
     assert.ok(!reopened.warnings.some((text) => /missing message anchor/.test(text)));
   }
+  // A split can contain only the current turn. Don't manufacture history or a user request.
+  const prefixOnly = { ...preparation(true), messagesToSummarize: [] };
+  const splitSession = await instance();
+  await splitSession.call("context_session", { action: "attach", selector: sibling.todo.id });
+  await splitSession.emit("session_before_compact", {
+    preparation: prefixOnly,
+    reason: "threshold",
+    signal: new AbortController().signal,
+  });
+  assert.deepEqual(prefixOnly, { ...preparation(true), messagesToSummarize: [] });
+
   const failingCompaction = await instance();
   await failingCompaction.call("context_session", { action: "attach", selector: sibling.todo.id });
   await failingCompaction.emit("session_before_compact", {

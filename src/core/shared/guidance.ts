@@ -53,6 +53,9 @@ Orient first. What must the next session know before it knows what to look for? 
 
 Reconcile, don't append. When understanding changes, locate the old claim and known companion qualifications, read their current pins and update or relabel stale wording in place. Compare scope and dates before merging: installed and active are different claims. Keep meaningful supersession reasons. If evidence conflicts, say what's unresolved and what would settle it. Preserve attribution, negation, uncertainty, concurrent work and explicit scope. Read back affected excerpts before handoff. No whole-store scan required; literal search cannot prove completeness.`;
 
+export const resumeGuidance =
+  "Resume unfinished work only within the user's current authorization. Honor pauses and approval gates. Ask if blocked or scope is unclear.";
+
 const sharedCore = `Keep the project clear across sessions, worktrees and repeated compactions: where it stands, how it got here and what should guide the next choice. Use this project, not a parallel handoff, task list or activity log. Ask before switching owners; create only on explicit user intent.
 
 ${memoryGuidance}
@@ -73,7 +76,7 @@ Check live state.
 
 Reconcile within the work turn.
 - Save consequential changes without requesting bookkeeping approval or starting new work. No ritual for unchanged discussion. A document save doesn't clear project-wide reconciliation.
-- After each compaction, compare the retained conversation with the fresh Brief/index and reopen relevant pinned topics. Before acting, recover the current goal, what changed, why and what remains open. Don’t rely on a chain of summaries alone. Disclose missing evidence or permission; ask rather than guess.
+- After each compaction, compare the retained conversation with the fresh Brief and relevant pinned topics. Recover the goal, decisions and open work. Don't rely on summaries alone. ${resumeGuidance}
 - For pending reconciliation or switching/detaching, acknowledge no_change only when nothing consequential remains unsaved, including after saves. needs_approval records a question: ask the user. It grants no authority or completion.`;
 
 const piHostGuidance = `In codemode use describeTool for missing contracts.

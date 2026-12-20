@@ -108,7 +108,7 @@ sequenceDiagram
         Ext-->>Pi: Request one preservation turn
     end
     Pi->>Ext: Prepare compaction
-    Ext-->>Pi: Add focus to summary inputs
+    Ext-->>Pi: Guide the history summary only
     alt Compaction succeeds
         Pi->>Ext: Mark next normal request for fresh orientation
     else Compaction fails
@@ -118,7 +118,7 @@ sequenceDiagram
 
 **Pi decides when to compact.** [lifecycle.ts](lifecycle.ts) requests preservation once per eligible cycle, at the earlier of 90% of the window or a safety margin before the configured boundary. At the boundary, compaction takes priority. Reopening retains request and receipt identity.
 
-After each successful compaction, compare the summary with fresh project memory and reopen relevant topics. A save alone doesn't clear pending [reconciliation](../core/README.md#reconciliation-and-compaction). This is best effort, not a guarantee of recall.
+Pi summarizes a split turn separately. [Context](compaction.ts) leaves that input untouched so its reminder can't replace the user's request. After compaction, reconcile and resume unfinished work within the user's current authorization. A save alone doesn't clear pending [reconciliation](../core/README.md#reconciliation-and-compaction). This is best effort, not a guarantee of recall.
 
 ## Native project-header snapshots
 
