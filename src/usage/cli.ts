@@ -19,6 +19,7 @@ import {
 } from "./evidence.ts";
 import type { Fact, Limits, Native, SourceRef } from "./evidence.ts";
 import { origins, parsePi, piField } from "./pi.ts";
+import { continuity } from "./continuity.ts";
 
 function argumentsFor(argv: string[]): {
   command: string;
@@ -40,6 +41,7 @@ function argumentsFor(argv: string[]): {
             "all-branches",
             "since",
             "until",
+            "view",
             "event-offset",
             "limit",
           ]
@@ -267,6 +269,12 @@ export async function main(argv = process.argv.slice(2)): Promise<string> {
     };
     return finish("events", [], 0, 1);
   }
+  const view = one("view");
+  if (
+    view !== undefined &&
+    ((view !== "segments" && view !== "timeline") || flags.has("all-branches"))
+  )
+    fail("invalid_view");
   const leaf = one("leaf");
   if (leaf && (!nativeId(leaf) || targets.length !== 1 || flags.has("all-branches")))
     fail("invalid_leaf");
@@ -284,13 +292,14 @@ export async function main(argv = process.argv.slice(2)): Promise<string> {
     since: one("since") ?? null,
     until: one("until") ?? null,
   };
+  const cohort = new Set(targets.map((s) => s.path));
   const parsed = [...pins.values()].map((pin) =>
     parsePi(budget.cache.get(pin.path)!, project!, {
-      allBranches: !targets.some((s) => s.path === pin.path) || flags.has("all-branches"),
-      ...(targets.some((s) => s.path === pin.path) && leaf ? { leaf } : {}),
+      continuity: !!view && cohort.has(pin.path),
+      allBranches: !cohort.has(pin.path) || flags.has("all-branches"),
+      ...(cohort.has(pin.path) && leaf ? { leaf } : {}),
     }),
   );
-  const cohort = new Set(targets.map((s) => s.path));
   const originMap = origins(parsed, cohort);
   const events: Fact[] = [];
   const usage: Fact[] = [];
@@ -325,9 +334,12 @@ export async function main(argv = process.argv.slice(2)): Promise<string> {
         originMap.get(`${p.snapshot.source.path}\0${r.value.id}`)?.bucket ?? "unresolved";
       buckets[bucket] = (buckets[bucket] ?? 0) + 1;
     }
-    for (const fact of p.events)
+    let depth = 0;
+    for (const fact of p.events) {
+      if (fact.unit === "compaction") depth++;
       if (windowed(fact.timestamp, since, until)) {
         const row = decorate(fact);
+        if (view) row.compactions_before_or_at = depth;
         events.push(row);
         if (["local_no_parent_declared", "new_relative_to_parent"].includes(row.origin_bucket)) {
           const origin = originMap.get(`${p.snapshot.source.path}\0${fact.evidence.entry}`)!;
@@ -338,6 +350,7 @@ export async function main(argv = process.argv.slice(2)): Promise<string> {
           }
         }
       }
+    }
     for (const fact of p.usage)
       if (windowed(fact.timestamp, since, until)) {
         const row = decorate(fact);
@@ -424,9 +437,16 @@ export async function main(argv = process.argv.slice(2)): Promise<string> {
     provenance: "host_recorded_not_invoice_verified",
     durations_are_not_wall_clock_productivity: true,
   };
+  let rows: Native[] = events;
+  if (view) {
+    envelope.scope.view = view;
+    const report = continuity(events, project!);
+    envelope.continuity = report.summary;
+    rows = report[view];
+  }
   return finish(
-    "events",
-    events,
+    view ?? "events",
+    rows,
     one("event-offset") ? integer(one("event-offset")!, 0) : 0,
     one("limit") ? integer(one("limit")!, 1) : 50,
   );

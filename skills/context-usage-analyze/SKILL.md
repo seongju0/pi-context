@@ -4,7 +4,8 @@ description: >-
   Analyze how Context was used across explicitly scoped Pi sessions:
   discover project associations, inspect selected native evidence, and report qualified
   usage and behavior trends. Use for session/project usage audits and before/after
-  Context comparisons, not project status recap or live monitoring.
+  Context comparisons, including retention across compactions, stale decisions,
+  repeated work and tool friction. Not project status recap or live monitoring.
 ---
 
 # Context Usage Analysis
@@ -35,6 +36,17 @@ Pass selected pinned source references to `analyze`, optionally narrowing branch
 - Keep session/interval usage separate from Context-attributable cost. Preserve host-native token columns, Pi usage categories and provider-reported versus catalog/mixed cost provenance. Reasoning/cache subsets are not extra tokens to add again. Native timing is not user productivity; characters/footer estimates are not billing.
 - Report snapshot pins, branch/time scope and incomplete provenance with the measurements. A marked saved brief is not direct provider exposure. Current HEAD or date is not proof of the format a historical session received.
 
+## Evaluate continuity, not just activity
+
+Start with `analyze --view segments` on each chosen branch. Select episodes **before** reading content: include ordinary continuations as well as suspicious ones. Use `--view timeline` for entry references. Inspect both sides of a boundary, including the last relevant decision before it and the first later task where it matters. If nothing tests the decision, mark it untested, not retained or forgotten.
+
+- **Retention:** Trace a constraint, decision or rejected alternative from introduction through an attempted save, available evidence of preservation, later retrieval and actual use. Check rationale and exceptions, not just keywords. Cite each supported link; leave missing links unknown. A later correct answer might come from retained turns, a summary, code or the user's reminder.
+- **Staleness:** When A changes to B, identify the authoritative change and date. Compare available Brief/topic evidence and later behavior against what was known **then**. Distinguish reconciled, residual contradiction, conflict noticed and resolved, harmful reliance, and insufficient evidence. An old pin, failed write or repeated read alone proves none of these. Don't substitute today's documents for historical versions.
+- **Recovery:** Did the next relevant action preserve the task, permissions and prior decisions? Distinguish independent continuation, user-assisted correction, repeated investigation, and justified revalidation after changed inputs. A compaction doesn't imply all earlier text was lost.
+- **Interaction:** Trace a failed call through correction or abandonment. Inspect repeated pinned ranges, search reformulations, catalog reads around saves and changes in Brief length. Separate pagination, deliberate verification and tool-contract friction. Look at successful counterexamples before proposing a change.
+
+For comparisons, report sessions, boundaries and **evaluable opportunities** separately. Group comparable paths by observed compaction count (0, 1–2, 3–5, 6–9, 10+) and distinguish fresh-session reconstruction from continuation. Depth zero alone doesn't prove freshness. Match work type, model and observed interface version where possible. Compare per-session results alongside totals so one long journal doesn't dominate. For cross-session cases, tie the same project, document and decision together explicitly; exclude copied work from independent examples. Say how cases were selected, how many were unassessable and why. Never extrapolate a targeted sample to all sessions.
+
 ## Read only what interpretation needs
 
 Choose an exact `EvidenceRef` and field before calling `read`. Ask before exporting content outside the agreed scope or when a sensitive-source policy is uncertain; structure-only/PHI restrictions remain binding. The helper is not a semantic PHI/secret scrubber.
@@ -53,6 +65,8 @@ Return a concise answer containing:
 3. Measurements with explicit units and pinned sources.
 4. Behavioral observations supported by selected entry references.
 5. Uncertainty and the next evidence that would change the conclusion.
+
+For effectiveness questions, lead with what helped or failed. Give a representative case: original requirement → evidence preserved → later behavior → consequence. Name competing explanations, the smallest change worth testing and what would count as improvement. With structural-only permission, report patterns and review candidates instead of semantic conclusions.
 
 Compare cohorts descriptively unless task/model/format and other causal conditions were actually controlled. Do not invent a universal efficiency score, unique-work total with unresolved ancestry, per-Context billing, or a causal improvement from date/size alone. A normal project-status question belongs to `context-recap`, not this scan.
 

@@ -16,7 +16,7 @@ import type { Fact, Native, Parsed, RecordRef, Snapshot } from "./evidence.ts";
 export function parsePi(
   snapshot: Snapshot,
   project: string,
-  options: { leaf?: string; allBranches?: boolean } = {},
+  options: { leaf?: string; allBranches?: boolean; continuity?: boolean } = {},
 ): Parsed {
   const reasons = [...snapshot.reasons];
   const events: Fact[] = [];
@@ -219,12 +219,36 @@ export function parsePi(
     const ref = evidence(snapshot, r);
     const timestamp = instant(v.timestamp) === undefined ? null : v.timestamp;
     if (timestamp === null) reasons.push("unknown_timestamp");
+    if (options.continuity) {
+      // Compactions exist even when the provider didn't record usage.
+      if (v.type === "compaction")
+        events.push({
+          unit: "compaction",
+          selected_owner: selected === project ? project : undefined,
+          timestamp,
+          evidence: ref,
+        });
+      if (
+        selected === project &&
+        v.type === "message" &&
+        ["user", "assistant"].includes(v.message?.role)
+      )
+        events.push({
+          unit: v.message.role === "user" ? "user_message" : "assistant_message",
+          selected_owner: project,
+          timestamp,
+          evidence: ref,
+        });
+    }
     if (v.type === "custom" && v.customType === "context-selection-v1") {
       if (v.data?.id === project)
         associations.push({ basis: "original_selection", timestamp, evidence: ref });
       if (v.data?.id === null || uuid(v.data?.id))
         events.push({
           unit: "selection_change",
+          ...(options.continuity && selectionAt.get(v.parentId) === project && v.data.id !== project
+            ? { left_project: true }
+            : {}),
           selected_owner: v.data.id === project ? project : v.data.id === null ? null : "other",
           timestamp,
           evidence: ref,
@@ -286,8 +310,24 @@ export function parsePi(
         if (!nativeId(v.details?.load_id)) reasons.push("load_identity_unavailable");
         if (nativeId(v.details?.load_id) && !loads.has(v.details.load_id)) {
           loads.add(v.details.load_id);
+          const measure = options.continuity && saved.selected === project;
+          const revision =
+            measure && Array.isArray(saved.watch)
+              ? saved.watch.find((item: unknown) => object(item) && item.id === project)?.revision
+              : undefined;
           events.push({
             unit: "saved_load",
+            ...(measure &&
+            saved.brief?.source_owner_id === project &&
+            typeof saved.brief.body === "string"
+              ? { brief_chars: saved.brief.body.length }
+              : {}),
+            ...(measure && Array.isArray(saved.document_index)
+              ? { index_entries: saved.document_index.length }
+              : {}),
+            ...(Number.isSafeInteger(revision) && revision >= 0
+              ? { saved_revision: revision }
+              : {}),
             load_id: v.details.load_id,
             selected_owner: saved.selected === project ? project : "other",
             format: ["markdown-v1", "markdown-v2"].includes(v.details.brief_format)
@@ -327,6 +367,9 @@ export function parsePi(
           unit: "direct_call",
           context_operation: !!tool,
           timestamp,
+          ...(options.continuity && tool && linked.length === 1
+            ? { result_entry: linked[0].value.id }
+            : {}),
           outcome,
           evidence: evidence(snapshot, r, "original_event", index),
         };

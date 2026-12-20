@@ -36,6 +36,21 @@ Pi defaults to the last valid persisted entry's ancestor path **in that snapshot
 
 Counts cover the parsed declared scope, independent of the displayed event page. Keep direct attempts, outer batches, recorded nested executions, results, loads and usage categories separate. Missing results/capture are unknown, not zero or semantic success. Explicit parent evidence distinguishes local, inherited, new-relative-to-parent and unresolved work; copied work is not newly performed child work. No JavaScript execution/text guessing is used to infer nested calls.
 
+### Follow a project through compactions
+
+```sh
+node "$CONTEXT_ROOT/src/usage/cli.ts" analyze --project "$PROJECT_UUID" --source "$SOURCE_REF_JSON" --view segments
+node "$CONTEXT_ROOT/src/usage/cli.ts" analyze --project "$PROJECT_UUID" --source "$SOURCE_REF_JSON" --view timeline
+```
+
+Both views use the same pins, limits and branch selection as ordinary analysis. Choose a single path per snapshot; `--all-branches` would join siblings and is rejected. Follow `next_event_offset` with `--event-offset` in the **same view**. To inspect one segment, use its `timeline_offset` as `--event-offset` with `--view timeline`, keeping sources, order and filters unchanged. `operation_mix` counts recorded tool/action combinations, including attempts that failed. Default analysis still returns events. The existing counts and usage describe the wider input; use `continuity` for observed project activity across all pages, including inherited and unresolved rows. Never sum summary blocks across pages.
+
+- **Segments** group observations by source and depth. Depth counts observed compaction entries up to and including that row on the branch, even without usage, before the time window or while another project was selected. Only in-window boundaries with this project selected contribute to `selected_compactions`. Empty stretches are omitted; a gap in depth is not evidence of lost memory. Check coverage and origin buckets before comparing. Message counts aren't tasks. Brief length (UTF-16 units), index size and owner revision are last available saved-load observations, not tokens or proof of a fresh load.
+- **Timeline** lists selection changes, selected user/assistant message references, compactions, saved loads and Context operations in branch order, without text. Explicit other owners are excluded; selection-only attribution is weaker than an explicit project target. Unknown operations remain in ordinary analysis. Use entry IDs with the same source pin and distinguish call indexes and nested IDs. Direct attempts are dated at the call; their outcome and result reference use the linked branch result, which can fall outside the window. Nested calls share a result entry, not a guaranteed execution order.
+- Document counts are attempts for explicit project `context_document` calls. A later read of the same artifact can point to an earlier segment's save attempt with recorded `ok`; this is **not** proof the read succeeded or returned those bytes. Creation without a supplied artifact ID cannot be linked. Repeated pinned ranges match requested document, version and range in different entries, not necessarily identical responses. Both signals stay within one source, path and time window. Inspect failures and retries, not just totals.
+
+Use the [skill](../../skills/context-usage-analyze/SKILL.md) to evaluate decisions, stale claims, independent recovery and user corrections. Without permission to read content, stop at structural observations.
+
 ### 3. Read one selected field
 
 ```sh
@@ -113,7 +128,7 @@ Don't convert bytes to tokens, count unresolved copies as unique work, attribute
 
 ## Module navigation
 
-[CLI](cli.ts) validates and dispatches. [Evidence](evidence.ts) bounds reads and verifies pins. [Pi](pi.ts) interprets native records.
+[CLI](cli.ts) validates and dispatches. [Evidence](evidence.ts) bounds reads and verifies pins. [Pi](pi.ts) interprets native records. [Continuity](continuity.ts) groups scoped observations and links document activity.
 
 ## Verification
 

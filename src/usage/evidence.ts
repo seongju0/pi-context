@@ -431,6 +431,20 @@ export function operation(
     ...(a && Number.isSafeInteger(a.expected_revision) && a.expected_revision >= 0
       ? { expected_revision: a.expected_revision }
       : {}),
+    ...(tool === "context_document" &&
+    action === "read" &&
+    a &&
+    Number.isSafeInteger(a.start_line) &&
+    a.start_line > 0
+      ? { start_line: a.start_line }
+      : {}),
+    ...(tool === "context_document" &&
+    action === "read" &&
+    a &&
+    Number.isSafeInteger(a.end_line) &&
+    a.end_line > 0
+      ? { end_line: a.end_line }
+      : {}),
     ...(a && Number.isSafeInteger(a.limit) && a.limit > 0 ? { limit: a.limit } : {}),
     selected_owner:
       selected === project ? project : selected ? "other" : selected === null ? null : "unknown",

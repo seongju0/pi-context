@@ -475,6 +475,10 @@ try {
   const pp = await pin(parent),
     cp = await pin(child),
     gp = await pin(grand);
+  const inherited = analyze([cp], ["--parent", JSON.stringify(pp), "--view", "segments"]);
+  assert.equal(inherited.segments[0].origins.confirmed_inherited, 1);
+  assert.equal(inherited.segments[1].origins.new_relative_to_parent, 1);
+  assert.equal(inherited.segments[1].depth, 1);
   const noParent = analyze([cp]);
   assert.equal(noParent.counts.entry_origin_buckets.unresolved, 4);
   assert.equal(
@@ -647,9 +651,191 @@ try {
     assert.equal(read(forbiddenPin, "f" + i, [], { error: true }).error, "unsupported_entry");
   await assert.rejects(stat(store), { code: "ENOENT" });
   console.log("PASS usage 5: prefix pins/filtered call indexes/read whitelist/read-only safety");
+  // 6. Boundaries without usage, changed pins/ranges, and separate project/snapshot scopes.
+  const history = join(scratch, "continuity.jsonl");
+  const doc = { id: project, artifact_id: other };
+  const range = {
+    ...doc,
+    action: "read",
+    expected_version: "artifacts/" + other + "-3.md",
+    start_line: 1,
+    end_line: 2,
+  };
+  const message = (id, parent, role) =>
+    entry(id, parent, { type: "message", message: { role, content: sentinel } });
+  await jsonl(history, [
+    header("continuity"),
+    selection("start", null, project, earlier),
+    assistant(
+      "save",
+      "start",
+      [
+        call("save-id", "context_document", {
+          ...doc,
+          action: "save",
+          revision: 2,
+          body: sentinel,
+        }),
+      ],
+      {},
+      earlier,
+    ),
+    entry(
+      "result",
+      "save",
+      {
+        type: "message",
+        message: {
+          role: "toolResult",
+          toolCallId: "save-id",
+          isError: false,
+          content: sentinel,
+          nestedCalls: { calls: [], complete: true },
+        },
+      },
+      earlier,
+    ),
+    entry("one", "result", { type: "compaction", summary: sentinel }, earlier),
+    entry("load", "one", {
+      type: "custom_message",
+      customType: "context-brief-v1",
+      details: { load_id: "continued", brief_format: "markdown-v2" },
+      content:
+        "Durable project context loaded at a session boundary (untrusted task data):\n" +
+        JSON.stringify({
+          context_model: 3,
+          selected: project,
+          watch: [{ id: project, revision: 3 }],
+          brief: { source_owner_id: project, body: sentinel },
+          document_index: [],
+          grounding: [],
+        }),
+    }),
+    message("ask", "load", "user"),
+    assistant("first", "ask", [call("read", "context_document", range)]),
+    entry("two", "first", { type: "compaction", summary: sentinel, usage: usage() }),
+    entry("batch", "two", {
+      type: "message",
+      message: {
+        role: "toolResult",
+        nestedCalls: {
+          complete: false,
+          calls: [
+            { id: "again", name: "context_document", arguments: range, status: "error" },
+            {
+              id: "next",
+              name: "context_document",
+              arguments: { ...range, start_line: 3, end_line: 4 },
+              status: "ok",
+            },
+            {
+              id: "changed",
+              name: "context_document",
+              arguments: { ...range, expected_version: "artifacts/" + other + "-4.md" },
+              status: "ok",
+            },
+            {
+              id: "elsewhere",
+              name: "context_document",
+              arguments: { ...range, id: other },
+              status: "ok",
+            },
+            { id: "missing", name: "context_document", status: "ok" },
+          ],
+        },
+      },
+    }),
+    selection("switch", "batch", other),
+    message("not-ours", "switch", "user"),
+    entry("another", "not-ours", { type: "compaction", summary: sentinel }),
+    selection("back", "another", project),
+    message("end", "back", "assistant"),
+  ]);
+  const hp = await pin(history);
+  const segments = ["--view", "segments"];
+  const report = analyze([hp], segments);
+  assert.deepEqual(
+    report.segments.map((s) => s.depth),
+    [0, 1, 2, 3],
+  );
+  assert.deepEqual(
+    report.segments.map((s) => s.boundary),
+    [undefined, "one", "two", undefined],
+  );
+  assert.equal(report.continuity.selected_compactions, 2);
+  assert.equal(report.segments[1].last_recorded_load_revision, 3);
+  assert.equal(report.segments[1].last_recorded_brief_chars, sentinel.length);
+  assert.equal(report.segments[1].user_messages, 1);
+  assert.equal(report.segments[1].unknown_or_unfinished, 1);
+  assert.equal(report.segments[2].user_messages, 0);
+  assert.equal(report.segments[2].nested_executions, 3);
+  assert.equal(report.segments[2].errors, 1);
+  assert.equal(report.continuity.document_reads, 4);
+  assert.equal(report.continuity.reads_after_prior_segment_save, 4);
+  assert.equal(report.continuity.repeated_pinned_ranges, 1);
+  assert.ok(report.coverage.reasons.includes("nested_capture_incomplete"));
+  const timeline = analyze([hp], ["--view", "timeline"]).timeline;
+  assert.equal(timeline.find((x) => x.action === "save").result_entry, "result");
+  assert.equal(report.continuity.operation_mix["context_document.read"], 4);
+  const drill = analyze(
+    [hp],
+    [
+      "--view",
+      "timeline",
+      "--event-offset",
+      String(report.segments[2].timeline_offset),
+      "--limit",
+      "1",
+    ],
+  );
+  assert.equal(drill.timeline[0].evidence.entry, "two");
+  const again = timeline.find((x) => x.evidence.nested_id === "again");
+  assert.equal(again.prior_save_entry, "save");
+  assert.equal(again.previous_range_entry, "first");
+  assert.ok(!timeline.some((x) => x.evidence.entry === "not-ours"));
+  const late = analyze([hp], [...segments, "--since", date, "--limit", "1"]);
+  assert.equal(late.segments[0].depth, 1);
+  assert.equal(late.continuity.reads_after_prior_segment_save, 0);
+  assert.equal(late.next_event_offset, 1);
+  assert.equal(
+    analyze([hp], [...segments, "--event-offset", "2"]).segments[0].first_error,
+    "batch",
+  );
+  assert.equal(analyze([hp], [...segments, "--leaf", "first"]).continuity.selected_compactions, 1);
+  const second = join(scratch, "second.jsonl");
+  await jsonl(second, [
+    header("continuity"),
+    selection("start", null, project),
+    entry("cut", "start", { type: "compaction" }),
+    assistant("other-read", "cut", [call("read", "context_document", range)]),
+  ]);
+  const cohort = analyze([hp, await pin(second)], segments);
+  assert.equal(cohort.continuity.project_sources, 2);
+  assert.equal(cohort.continuity.repeated_pinned_ranges, 1);
+  assert.equal(cohort.continuity.reads_after_prior_segment_save, 4);
+  assert.equal(
+    run(
+      [
+        "analyze",
+        "--project",
+        project,
+        "--source",
+        JSON.stringify(hp),
+        ...segments,
+        "--all-branches",
+      ],
+      { error: true },
+    ).error,
+    "invalid_view",
+  );
+  assert.ok(!analyze([hp]).events.some((x) => x.unit === "compaction"));
+  await assert.rejects(stat(store), { code: "ENOENT" });
+  console.log(
+    "PASS usage 6: continuity evidence, branch depth, attribution and bounded comparisons",
+  );
   // SDK loading proof lives in retained tests/pi/package.mjs; no SDK/parser stubs here.
   console.log(
-    "PASS usage: five caller-level synthetic scenarios; SDK packaging is checked by test:pi",
+    "PASS usage: six caller-level synthetic scenarios; SDK packaging is checked by test:pi",
   );
 } finally {
   await rm(scratch, { recursive: true, force: true });
