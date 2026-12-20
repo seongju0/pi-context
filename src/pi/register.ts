@@ -890,7 +890,7 @@ export function registerContext(pi: ExtensionAPI) {
   pi.registerTool({
     name: "context_knowledge",
     label: "Context knowledge",
-    description: knowledgeGuidance("pi"),
+    description: knowledgeGuidance,
     promptSnippet: "Read or explicitly maintain reusable knowledge across projects.",
     parameters: Type.Unsafe<any>(toolSchemas.context_knowledge),
     outputSchema: Type.Unknown(),
@@ -929,7 +929,7 @@ export function registerContext(pi: ExtensionAPI) {
   pi.registerTool({
     name: "context_link",
     label: "Context links",
-    description: linkGuidance("pi"),
+    description: linkGuidance,
     promptSnippet: "Manage associations and the sources a project loads.",
     parameters: Type.Unsafe<any>(toolSchemas.context_link),
     outputSchema: Type.Unknown(),

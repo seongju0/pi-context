@@ -36,7 +36,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { project3Fixture, project4MemoryFixture } from "./fixtures/project3.mjs";
 import { inspectExternalLinks } from "../../src/core/shared/migrations.ts";
-import { guidanceFor } from "../../src/core/shared/guidance.ts";
+import { guidance } from "../../src/core/shared/guidance.ts";
 import { randomUUID, createHash } from "node:crypto";
 const intrinsicHash = (input) => {
   const h = createHash("sha256").update(input).digest("hex").slice(0, 32);
@@ -887,13 +887,11 @@ try {
   ])
     assert.notEqual(runMemory(...args).status, 0);
 
-  // Host-specific guidance omits Pi-only jargon for Antigravity/MCP
-  assert.match(guidanceFor("pi"), /codemode|pi-history/);
-  assert.doesNotMatch(guidanceFor("antigravity"), /codemode|pi-history/);
-  assert.doesNotMatch(guidanceFor("mcp"), /codemode|pi-history/);
+  // Pi guidance retains native tooling and journal references.
+  assert.match(guidance, /codemode|pi-history/);
 
   console.log(
-    "PASS: storage paths, document constraints, frozen schema2->3->4 CLI chain, full-capacity schema3 memory migration/byte preservation/readers, collision/race/cancellation rollback, and host guidance",
+    "PASS: storage paths, document constraints, frozen schema2->3->4 CLI chain, full-capacity schema3 memory migration/byte preservation/readers, collision/race/cancellation rollback, and Pi guidance",
   );
 } finally {
   if (originalEnv.HOME === undefined) delete process.env.HOME;

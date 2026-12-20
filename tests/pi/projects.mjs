@@ -260,7 +260,7 @@ async function instance(
       .tools.get(name).definition;
     const args = validateToolArguments(tool, { id: "check", name, arguments: params });
     const response = await tool.execute("check", args, undefined, undefined, context);
-    assertWriteReceipt(name, params, response, { details: true });
+    assertWriteReceipt(name, params, response);
     return response;
   };
   const call = async (...args) => (await callRaw(...args)).structuredContent;

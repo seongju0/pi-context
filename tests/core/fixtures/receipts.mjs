@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
-/** The same successful-write contract applies to both model-visible hosts. */
-export function assertWriteReceipt(name, params, response, { details = false } = {}) {
+/** Pi displays the same compact write receipt it returns to code. */
+export function assertWriteReceipt(name, params, response) {
   const contract = {
     context_project: {
       create: [["saved", "id", "revision"], ["dependency"]],
@@ -29,8 +29,7 @@ export function assertWriteReceipt(name, params, response, { details = false } =
     required.sort(),
   );
   assert.deepEqual(JSON.parse(response.content[0].text), data);
-  if (details) assert.deepEqual(response.details, data);
-  else assert.equal(response.details, undefined);
+  assert.deepEqual(response.details, data);
   if (data.dependency) {
     assert.deepEqual(Object.keys(data.dependency).sort(), [
       "dependencies_satisfied",

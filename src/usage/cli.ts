@@ -17,9 +17,8 @@ import {
   windowed,
   within,
 } from "./evidence.ts";
-import type { Fact, Limits, Native, Parsed, SourceRef } from "./evidence.ts";
+import type { Fact, Limits, Native, SourceRef } from "./evidence.ts";
 import { origins, parsePi, piField } from "./pi.ts";
-import { agyField, parseAgy } from "./antigravity.ts";
 
 function argumentsFor(argv: string[]): {
   command: string;
@@ -31,7 +30,7 @@ function argumentsFor(argv: string[]): {
   const common = Object.keys(defaults);
   const allowed =
     command === "discover"
-      ? ["host", "project", "root", "transcript-root", "limit"]
+      ? ["host", "project", "root", "limit"]
       : command === "analyze"
         ? [
             "project",
@@ -51,8 +50,7 @@ function argumentsFor(argv: string[]): {
     if (![...common, ...allowed].includes(key)) fail("invalid_flag");
     const value = key === "all-branches" ? "true" : argv[++i];
     if (value === undefined || value.startsWith("--")) fail("missing_flag_value");
-    if (flags.has(key) && !["root", "transcript-root", "source", "parent"].includes(key))
-      fail("duplicate_flag");
+    if (flags.has(key) && !["root", "source", "parent"].includes(key)) fail("duplicate_flag");
     flags.set(key, [...(flags.get(key) ?? []), value]);
   }
   const limits = { ...defaults };
@@ -76,15 +74,6 @@ async function rootsFor(values: string[]): Promise<string[]> {
     }
   }
   return roots;
-}
-function parse(
-  snapshot: Awaited<ReturnType<Budget["snapshot"]>>,
-  project: string,
-  options: { leaf?: string; allBranches?: boolean } = {},
-): Parsed {
-  return snapshot.source.host === "pi"
-    ? parsePi(snapshot, project, options)
-    : parseAgy(snapshot, project);
 }
 function tally(rows: Native[], field: string): Native {
   const counts: Native = {};
@@ -166,48 +155,24 @@ export async function main(argv = process.argv.slice(2)): Promise<string> {
   };
   if (command === "discover") {
     const host = one("host");
-    if (host !== "pi" && host !== "agy") fail("invalid_host");
+    if (host !== "pi") fail("invalid_host");
     const roots = await rootsFor(many("root"));
-    const transcriptRoots = host === "agy" ? await rootsFor(many("transcript-root")) : [];
-    envelope.scope = {
-      ...envelope.scope,
-      host,
-      roots,
-      ...(host === "agy" ? { transcript_roots: transcriptRoots } : {}),
-      branch: "all_stored_branches",
-    };
+    envelope.scope = { ...envelope.scope, host, roots, branch: "all_stored_branches" };
     const candidates: Native[] = [];
     const visited = new Set<string>();
-    const examine = async (path: string, binding?: Native) => {
+    const examine = async (path: string) => {
       try {
-        const canonical = await within(path, host === "pi" ? roots : transcriptRoots);
-        if (visited.has(canonical)) {
-          if (binding) budget.reason("duplicate_registry_locator");
-          return;
-        }
+        const canonical = await within(path, roots);
+        if (visited.has(canonical)) return;
         visited.add(canonical);
-        const snapshot = await budget.snapshot(canonical, host);
-        if (binding) {
-          snapshot.source.identity_basis = "agy_registry_binding";
-          snapshot.source.session_id = binding.session_id;
-        }
-        const p = parse(snapshot, project!, { allBranches: true });
+        const snapshot = await budget.snapshot(canonical);
+        const p = parsePi(snapshot, project!, { allBranches: true });
         envelope.coverage.reasons.push(...p.reasons);
-        const current = binding?.selected === project;
         const bases = [...new Set(p.associations.map((a) => a.basis))];
-        if (current) bases.push("current_registry_binding");
-        // AGY registry rows are candidates even without a historic association.
-        if (host === "agy" || bases.length)
+        if (bases.length)
           candidates.push({
             source: snapshot.source,
             association: bases,
-            current_binding: binding
-              ? current
-                ? "project"
-                : binding.selected === null
-                  ? "detached"
-                  : "other"
-              : undefined,
             association_scope: "all_stored_branches",
             operations: p.events.filter((e) => e.context_operation).length,
             formats: [
@@ -222,38 +187,10 @@ export async function main(argv = process.argv.slice(2)): Promise<string> {
     };
     for (const root of roots)
       for await (const item of budget.directory(root)) {
-        if (host === "pi") {
-          if (item.file && item.path.endsWith(".jsonl")) await examine(item.path);
-          else if (item.directory)
-            for await (const child of budget.directory(item.path))
-              if (child.file && child.path.endsWith(".jsonl")) await examine(child.path);
-        } else if (
-          item.file &&
-          item.path.endsWith(".json") &&
-          !item.path.split("/").at(-1)!.startsWith("_active_")
-        ) {
-          try {
-            const path = await within(item.path, roots);
-            const metadata = await budget.snapshot(path, "agy", undefined, true);
-            envelope.coverage.reasons.push(...metadata.reasons);
-            const binding = metadata.records[0]?.value;
-            if (
-              metadata.records.length !== 1 ||
-              !binding ||
-              binding.version !== 1 ||
-              !nativeId(binding.session_id) ||
-              !(binding.selected === null || uuid(binding.selected)) ||
-              typeof binding.transcript_path !== "string" ||
-              !isAbsolute(binding.transcript_path)
-            ) {
-              budget.reason("invalid_registry_record");
-              continue;
-            }
-            await examine(binding.transcript_path, binding);
-          } catch (error) {
-            budget.reason(error instanceof SafeError ? error.message : "registry_unavailable");
-          }
-        }
+        if (item.file && item.path.endsWith(".jsonl")) await examine(item.path);
+        else if (item.directory)
+          for await (const child of budget.directory(item.path))
+            if (child.file && child.path.endsWith(".jsonl")) await examine(child.path);
       }
     envelope.counts = {
       candidates: candidates.length,
@@ -282,7 +219,7 @@ export async function main(argv = process.argv.slice(2)): Promise<string> {
       fail("conflicting_pins");
     pins.set(pin.path, pin);
   }
-  for (const pin of pins.values()) await budget.snapshot(pin.path, pin.host, pin);
+  for (const pin of pins.values()) await budget.snapshot(pin.path, pin);
   const targets = [...new Map(selected.map((p) => [p.path, p])).values()];
   envelope.sources = targets;
   envelope.parent_sources = [...new Map(parents.map((p) => [p.path, p])).values()];
@@ -295,8 +232,7 @@ export async function main(argv = process.argv.slice(2)): Promise<string> {
     if (!["text", "arguments"].includes(field)) fail("invalid_field");
     const callIndex = one("call-index") === undefined ? undefined : integer(one("call-index")!, 0);
     const nestedId = one("nested-id");
-    if (nestedId !== undefined && (!callId(nestedId) || source.host !== "pi"))
-      fail("invalid_nested_id");
+    if (nestedId !== undefined && !callId(nestedId)) fail("invalid_nested_id");
     if (
       field === "arguments"
         ? Number(callIndex !== undefined) + Number(nestedId !== undefined) !== 1
@@ -307,16 +243,11 @@ export async function main(argv = process.argv.slice(2)): Promise<string> {
     const limit = one("limit") ? integer(one("limit")!, 1) : 2000;
     if (limit > 12000) fail("invalid_limit");
     const snapshot = budget.cache.get(source.path)!;
-    const page =
-      source.host === "pi"
-        ? piField(snapshot, entry, field, callIndex, nestedId)
-        : agyField(snapshot, entry, field, callIndex);
+    const page = piField(snapshot, entry, field, callIndex, nestedId);
     envelope.coverage.reasons.push(...snapshot.reasons);
     if (page.truncated_by_host) envelope.coverage.reasons.push("host_truncated");
     const text = page.value?.slice(offset, offset + limit);
-    const record = snapshot.records.find((r) =>
-      source.host === "pi" ? r.value.id === entry : r.value.step_index === Number(entry),
-    );
+    const record = snapshot.records.find((r) => r.value.id === entry);
     envelope.read = {
       evidence: record
         ? evidence(snapshot, record, page.provenance, callIndex, nestedId)
@@ -337,16 +268,8 @@ export async function main(argv = process.argv.slice(2)): Promise<string> {
     return finish("events", [], 0, 1);
   }
   const leaf = one("leaf");
-  if (
-    leaf &&
-    (!nativeId(leaf) ||
-      targets.length !== 1 ||
-      targets[0].host !== "pi" ||
-      flags.has("all-branches"))
-  )
+  if (leaf && (!nativeId(leaf) || targets.length !== 1 || flags.has("all-branches")))
     fail("invalid_leaf");
-  if (flags.has("all-branches") && targets.some((s) => s.host !== "pi"))
-    fail("invalid_branch_scope");
   const since = one("since") === undefined ? undefined : instant(one("since"));
   const until = one("until") === undefined ? undefined : instant(one("until"));
   if (
@@ -362,7 +285,7 @@ export async function main(argv = process.argv.slice(2)): Promise<string> {
     until: one("until") ?? null,
   };
   const parsed = [...pins.values()].map((pin) =>
-    parse(budget.cache.get(pin.path)!, project!, {
+    parsePi(budget.cache.get(pin.path)!, project!, {
       allBranches: !targets.some((s) => s.path === pin.path) || flags.has("all-branches"),
       ...(targets.some((s) => s.path === pin.path) && leaf ? { leaf } : {}),
     }),
@@ -381,20 +304,16 @@ export async function main(argv = process.argv.slice(2)): Promise<string> {
     if (!cohort.has(p.snapshot.source.path)) continue;
     if (
       p.entries.length ||
-      (p.snapshot.source.host === "pi" &&
-        p.header?.type === "session" &&
+      (p.header?.type === "session" &&
         p.header?.version === 3 &&
         !p.reasons.includes("unsupported_pi_version"))
     )
       usable++;
     envelope.coverage.reasons.push(...p.reasons);
     const decorate = (fact: Fact): Fact => {
-      const origin =
-        p.snapshot.source.host === "pi"
-          ? (originMap.get(`${p.snapshot.source.path}\0${fact.evidence.entry}`) ?? {
-              bucket: "unresolved",
-            })
-          : { bucket: "unresolved" };
+      const origin = originMap.get(`${p.snapshot.source.path}\0${fact.evidence.entry}`) ?? {
+        bucket: "unresolved",
+      };
       return {
         ...fact,
         origin_bucket: origin.bucket,
@@ -403,9 +322,7 @@ export async function main(argv = process.argv.slice(2)): Promise<string> {
     };
     for (const r of p.entries) {
       const bucket =
-        p.snapshot.source.host === "pi"
-          ? (originMap.get(`${p.snapshot.source.path}\0${r.value.id}`)?.bucket ?? "unresolved")
-          : "unresolved";
+        originMap.get(`${p.snapshot.source.path}\0${r.value.id}`)?.bucket ?? "unresolved";
       buckets[bucket] = (buckets[bucket] ?? 0) + 1;
     }
     for (const fact of p.events)
@@ -456,7 +373,6 @@ export async function main(argv = process.argv.slice(2)): Promise<string> {
           "captured_prefix_only",
           "invalid_record",
           "incomplete_tail",
-          "unsupported_agy_record",
           "unsupported_pi_version",
           "unsupported_record",
           "unsupported_entry",
@@ -464,7 +380,6 @@ export async function main(argv = process.argv.slice(2)): Promise<string> {
           "unsupported_tool_calls",
           "unsupported_tool_call",
           "nested_capture_unsupported",
-          "duplicate_step_index",
           "duplicate_entry_id",
           "missing_or_ambiguous_parent",
           "missing_parent",
@@ -486,10 +401,6 @@ export async function main(argv = process.argv.slice(2)): Promise<string> {
         .filter((a) => windowed(a.timestamp, since, until)),
       "basis",
     ),
-    generic_result_step_outcomes: tally(
-      events.filter((e) => e.unit === "generic_result_step"),
-      "outcome",
-    ),
     unknown_timestamp_usage_records: parsed
       .filter((p) => cohort.has(p.snapshot.source.path))
       .flatMap((p) => p.usage)
@@ -505,9 +416,6 @@ export async function main(argv = process.argv.slice(2)): Promise<string> {
       usage.filter((row) => row.selected_owner === project),
     ),
     selected_project_intervals_basis: "branch_local_saved_pi_selection_not_causal_allocation",
-    agy_selected_intervals: "unavailable",
-    agy_cache_inclusion_semantics: "unverified",
-    agy_cost_duration_cache_write: "unavailable_in_supported_schema",
     newly_performed: summarizeUsage(newUsage),
     allocation_to_context: "not_available",
     reasoning_is_output_subset: true,

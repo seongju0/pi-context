@@ -1,10 +1,10 @@
 # Core domain (`src/core/`)
 
-Node.js 26+ (`node:sqlite`) owns project memory, reusable knowledge and relationships without host SDK/UI dependencies. Pi and MCP share these operations; Antigravity uses MCP.
+Node.js 26+ (`node:sqlite`) owns project memory, reusable knowledge and relationships without host SDK/UI dependencies. The Pi extension calls these operations directly.
 
 ## Prepare the checkout
 
-From the repository root with Node.js 26+, run `npm ci` and set `export CONTEXT_ROOT="$PWD"`. Keep the checkout intact: both adapters import the shared core. For an existing store, check [compatibility](#compatibility-and-activation) before opening it.
+From the repository root with Node.js 26+, run `npm ci` and set `export CONTEXT_ROOT="$PWD"`. Keep the checkout intact: the Pi adapter imports the core. For an existing store, check [compatibility](#compatibility-and-activation) before opening it.
 
 ## Storage configuration
 
@@ -35,7 +35,7 @@ These version numbers describe different contracts, not successive names for one
 | Persistent store   | SQLite schema4 / Project5 (`user_version=4`, store `context_model=5`)            | Ordinary reads never migrate older stores. Schema2/Project3 needs the explicit schema2→3 external-links conversion, then schema3→4 project-memory conversion; intermediate schema3 is not a current-runtime fallback.                   |
 | Loaded orientation | `context_model:3`                                                                | Brief/index/one-hop grounding envelope described [below](#read-load-and-edit); distinct from the store's `context_model` marker.                                                                                                        |
 
-Editing or installing this checkout does not activate a host or prove live adoption. Coordinate migration, client reload/reconnect and fresh orientation separately. Pi refreshes older marked boundaries to API6 through its normal restore/request path; callers that used top-level `todo` or `documents` from writes must switch to flat receipt fields or explicit reads. There is no legacy write response mode. MCP clients must reload their tool catalog and call `context_session refresh`. See [explicit all-project cutover](#explicit-all-project-cutover) for operational gates and [Pi session recovery](../pi/README.md#resume-sessions-after-the-label-cleanup) for retired journal labels.
+Editing or installing this checkout does not activate a host or prove live adoption. Coordinate migration, client reload/reconnect and fresh orientation separately. Pi refreshes older marked boundaries to API6 through its normal restore/request path; callers that used top-level `todo` or `documents` from writes must switch to flat receipt fields or explicit reads. There is no legacy write response mode. See [explicit all-project cutover](#explicit-all-project-cutover) for operational gates and [Pi session recovery](../pi/README.md#resume-sessions-after-the-label-cleanup) for retired journal labels.
 
 ## SQLite schema4 / Project5 invariants
 
@@ -58,7 +58,7 @@ Document ordinals are nonnegative and unique per owner. Brief is ordinal 0 and e
 
 ### What a project read or attachment loads
 
-- **Read views and validation:** `projects/session.ts` owns `projectReadView` for active/full project reads. `context_project read` defaults to full; regenerated discovery/link targets explicitly use active. Shared per-action validators in `projects/inputs.ts` reject irrelevant project/document fields in both adapters before reads/UI; consent and exact accepted replay remain with domain owners.
+- **Read views and validation:** `projects/session.ts` owns `projectReadView` for active/full project reads. `context_project read` defaults to full; regenerated discovery/link targets explicitly use active. Shared per-action validators in `projects/inputs.ts` reject irrelevant project/document fields in the Pi adapter before reads/UI; consent and exact accepted replay remain with domain owners.
 - **Orientation:** `context_model:3` contains `{selected,project:{directory,context,dependency},brief,document_index,grounding,prerequisites,links,watch}`. Exactly one selected Brief descriptor/body is inline, not duplicated in `project.context`. The index includes only explicitly enrolled, non-hidden current topics plus the selected owner's immutable archive descriptor when present. Removing a ref removes topic enrollment. The own intrinsic Brief is not repeated in the index; archive is a labelled historical exception, not a current governing topic.
 - **Direct sources:** Project-grounding loads only that source's compact metadata and Brief in one hop, not its topics/archive/neighbors. Topic counts use stored revision metadata, not body reads.
 - **Rendering and recap:** `projects/brief.ts` renders complete deterministic Markdown with safe literal blocks and residual metadata; it does not summarize, infer approval or choose different sources. Recap combines saved orientation with bounded host-owned session evidence, not live verification or automatic progress prose.
@@ -67,7 +67,7 @@ Document ordinals are nonnegative and unique per owner. Brief is ordinal 0 and e
 
 Descriptors are source-qualified: `{source_owner_id,artifact_id,role,kind,format,title,description,lifecycle,required,version,chars,applies_to,read_only,read}`. Versions are opaque; `.md` tokens do not imply physical files or content type. Character pages stay at most 12000 characters, with pinned continuations; line reads require current `expected_version` on every page and return hash anchors.
 
-A document descriptor's `read` object works as-is in the full Pi and MCP `context_document` tools. Only reads accept the optional `tool: "context_document"` label. Other tools and legacy scoped readers retain their own input contracts.
+A document descriptor's `read` object works as-is in the Pi `context_document` tool. Only reads accept the optional `tool: "context_document"` label. Other tools and legacy scoped readers retain their own input contracts.
 
 - **Characters:** pass `descriptor.read`, then add `offset: page.next_offset` and `expected_version: page.version` until `next_offset` is null.
 - **Lines:** add `start_line` and `end_line` to the pinned target. Don't send `offset` or `limit` with them.
@@ -103,7 +103,7 @@ require receiptB.saved
 read back consequential changed excerpts of A/B at their returned/current pins
 ```
 
-Use the receipt fields directly in Pi and MCP structured results. To check A, read with `id: owner`, `artifact_id: A.artifact_id` and `expected_version: receiptA.version`. Never infer revisions from filenames or use A's pin for B.
+Use the receipt fields directly in Pi structured results. To check A, read with `id: owner`, `artifact_id: A.artifact_id` and `expected_version: receiptA.version`. Never infer revisions from filenames or use A's pin for B.
 
 | Situation                            | Next step                                                                                                                   |
 | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
@@ -152,8 +152,8 @@ Show what changed, not what the caller submitted. For example, acknowledgement r
 ## Checkpoint ordering and consent
 
 - **Accepted changes:** Only `title`, `outcome`, `status`, `depends_on`, `questions`, `external_links` and `approval_evidence`. Retired Project4 fields and `linear` reject before replay or destructuring, even when empty or matching an old digest.
-- **Retry ordering:** Both adapters defer a matching latest key directly to core for exact digest/session replay before stale-revision checks, preview or UI (including question-cap replay). Fresh calls check revision before preview/approval. The latest checkpoint slot is not a project history ledger.
-- **Consent:** Core repeats authorization inside the transaction. Pi passes real native session confirmation as an internal eighth checkpoint argument after signal; it never mutates caller changes/digest or fabricates user evidence. MCP needs explicit evidence for changed outcomes.
+- **Retry ordering:** The Pi adapter defers a matching latest key directly to core for exact digest/session replay before stale-revision checks, preview or UI (including question-cap replay). Fresh calls check revision before preview/approval. The latest checkpoint slot is not a project history ledger.
+- **Consent:** Core repeats authorization inside the transaction. Pi passes real native session confirmation as an internal eighth checkpoint argument after signal; it never mutates caller changes/digest or fabricates user evidence.
 
 ## External project links
 
@@ -165,7 +165,7 @@ External relationships remain metadata, not provider execution:
 
 ## Explicit all-project cutover
 
-Cutover requires separate operational authorization; it is not installation or an ordinary read. Source implementation/synthetic tests do not prove live adoption. Coordinate stopped/drained Pi/MCP/direct writers and in-flight hooks; do not auto-discover, interrupt, reload or replace live processes/database paths. If coordination is unavailable, cutover is blocked.
+Cutover requires separate operational authorization; it is not installation or an ordinary read. Source implementation/synthetic tests do not prove live adoption. Coordinate stopped/drained Pi/direct writers and in-flight operations; do not auto-discover, interrupt, reload or replace live processes/database paths. If coordination is unavailable, cutover is blocked.
 
 For an existing schema3/Project4 store, explicit Node.js 26+ commands are:
 

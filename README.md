@@ -1,6 +1,6 @@
-# Context
+# pi-context
 
-**Start a new session without starting over.** Context gives coding agents a shared memory of your project across sessions and worktrees.
+**Start a new session without starting over.** pi-context gives Pi a shared memory of your project across sessions and worktrees.
 
 A new agent can see where the work stands, what you’ve tried and why you chose this approach. That understanding stays available even after repeated conversation compactions.
 
@@ -14,18 +14,17 @@ The agent chooses what to save. Context doesn’t record every turn, and a saved
 
 ## Architecture
 
-Each session chooses its own project. Both adapters use the same core to validate changes and keep revision history. Sessions using the same store share project memory, not conversation history.
+Each [Pi session](src/pi/README.md) chooses its own project. Sessions using the same database share project memory, not conversation history.
 
 ```mermaid
-flowchart TD
-    Pi["Pi extension"] -->|Direct calls| Core["Shared TypeScript core"]
-    AG["Antigravity plugin"] -->|Starts| MCP["MCP server"]
-    Other["Other MCP clients"] -->|stdio| MCP
-    MCP --> Core
-    Core -->|Reads and writes| DB[("Local SQLite")]
+flowchart LR
+    Pi["Pi extension"] -->|Tool calls| Core["TypeScript core"]
+    Core -->|Validated changes| DB[("Local SQLite")]
+    DB -->|Brief and topic index| Core
+    Core -->|On attach or refresh| Pi
 ```
 
-[Pi](src/pi/README.md) reloads the Brief and index on the next normal request after compaction. [Antigravity](src/antigravity/README.md) uses hooks to flag changes. Other [MCP clients](src/mcp/README.md) refresh explicitly.
+The [core](src/core/README.md) validates changes and keeps revision history. After Pi compacts a conversation, the extension reloads the Brief and index on the next normal request.
 
 ## Tools available to the agent
 

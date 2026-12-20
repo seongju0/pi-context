@@ -1,6 +1,6 @@
 /**
  * Tool-receipt formatting, artifact-upsert validation, and DB-backed link metadata
- * enrichment shared by Pi and MCP adapters to prevent response-shape drift.
+ * enrichment for the Pi adapter to prevent response-shape drift.
  */
 import { externalLinkId } from "../projects/external-links.ts";
 import { withRead } from "./database.ts";

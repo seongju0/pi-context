@@ -1,15 +1,12 @@
 {
-  "name": "context",
+  "name": "pi-context",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Durable project memory, artifacts, and reusable knowledge for Pi, Antigravity, and MCP hosts.",
+  "description": "Durable project memory, artifacts, and reusable knowledge for Pi.",
   "license": "MIT",
   "engines": {
     "node": ">=26.0.0"
-  },
-  "bin": {
-    "context-mcp": "./src/mcp/server.ts"
   },
   "pi": {
     "extensions": [
@@ -20,23 +17,18 @@
     "./core": "./src/core/index.ts",
     "./pi": "./src/pi/index.ts",
     "./pi/delegation": "./src/pi/delegation.ts",
-    "./pi/reader": "./src/pi/reader.ts",
-    "./mcp": "./src/mcp/server.ts"
+    "./pi/reader": "./src/pi/reader.ts"
   },
   "scripts": {
     "test": "node tests/run.mjs",
     "test:core": "node tests/run.mjs --core",
-    "test:mcp": "node tests/run.mjs --mcp",
     "test:pi": "node tests/run.mjs --pi",
     "test:usage": "node tests/run.mjs --usage",
     "lint": "oxlint src tests",
-    "format": "oxfmt src tests",
-    "format:check": "oxfmt --check src tests",
+    "format": "oxfmt src skills tests",
+    "format:check": "oxfmt --check src skills tests",
     "typecheck": "tsc --noEmit",
     "check": "npm run lint && npm run format:check && npm run typecheck && npm test"
-  },
-  "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.27.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

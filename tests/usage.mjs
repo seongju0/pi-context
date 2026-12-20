@@ -29,8 +29,6 @@ const earlier = "2026-01-01T12:00:00Z";
 const cli = join(root, "src/usage/cli.ts");
 const store = join(scratch, "must-not-exist");
 const piRoot = join(scratch, "pi");
-const registry = join(scratch, "registry");
-const transcripts = join(scratch, "transcripts");
 const header = (id, parentSession) => ({
   type: "session",
   version: 3,
@@ -95,11 +93,11 @@ const analyze = (sources, extra = []) =>
   ]);
 const read = (source, id, extra = [], options) =>
   run(["read", "--source", JSON.stringify(source), "--entry", id, ...extra], options);
-async function pin(path, host = "pi") {
+async function pin(path) {
   path = await realpath(path);
   const bytes = await readFile(path);
   return {
-    host,
+    host: "pi",
     path,
     snapshot_bytes: bytes.length,
     sha256: createHash("sha256").update(bytes).digest("hex"),
@@ -121,7 +119,7 @@ async function tree(path) {
   return out;
 }
 try {
-  await Promise.all([mkdir(piRoot), mkdir(registry), mkdir(transcripts)]);
+  await mkdir(piRoot);
   const pi = join(piRoot, "session.jsonl");
   const rows = [
     header("pi-session"),
@@ -221,6 +219,34 @@ try {
   assert.equal(found.status, "partial");
   const source = found.candidates[0].source;
   assert.equal(source.identity_basis, "pi_header");
+  // Only Pi discovery and source pins are supported; reject other hosts before reading.
+  assert.equal(
+    run(["discover", "--host", "other-host", "--project", project, "--root", piRoot], {
+      error: true,
+    }).error,
+    "invalid_host",
+  );
+  assert.equal(
+    run(
+      [
+        "discover",
+        "--host",
+        "pi",
+        "--project",
+        project,
+        "--root",
+        piRoot,
+        "--transcript-root",
+        piRoot,
+      ],
+      { error: true },
+    ).error,
+    "invalid_flag",
+  );
+  assert.equal(
+    read({ ...source, host: "other-host" }, "a", [], { error: true }).error,
+    "invalid_source",
+  );
   const limited = discoverPi(["--max-files", "1"]);
   assert.ok(limited.coverage.consumed.files <= 1);
   assert.equal(limited.status, "partial");
@@ -392,29 +418,6 @@ try {
       assert.equal(events[i].requested_owner, owner);
     }
   }
-  const vocabularyAgy = join(scratch, "vocabulary-agy.jsonl");
-  await jsonl(vocabularyAgy, [
-    {
-      step_index: 0,
-      type: "PLANNER_RESPONSE",
-      source: "MODEL",
-      created_at: date,
-      tool_calls: vocabularyCases.map(([name, args]) => ({
-        name: "call_mcp_tool",
-        args: { ServerName: "context_context", ToolName: name, Arguments: args },
-      })),
-    },
-  ]);
-  const agyVocabulary = analyze(
-    [await pin(vocabularyAgy, "agy")],
-    ["--limit", "100"],
-  ).events.filter((event) => event.unit === "nested_context_attempt");
-  assert.equal(agyVocabulary.length, vocabularyCases.length);
-  for (const [i, [name, args, owner]] of vocabularyCases.entries()) {
-    assert.equal(agyVocabulary[i].tool, name);
-    assert.equal(agyVocabulary[i].action, args.action);
-    assert.equal(agyVocabulary[i].requested_owner, owner);
-  }
   assert.equal(
     (await pin(vocabularyPath)).sha256,
     vocabularyPin.sha256,
@@ -524,7 +527,7 @@ try {
   );
   console.log("PASS usage 3: explicit multi-generation lineage and cohort origin accounting");
 
-  // 4. Actual calls, not JavaScript mentions; host usage categories and AGY field-local truncation.
+  // 4. Actual calls, not JavaScript mentions; Pi usage categories and incomplete captures.
   assert.equal(defaultAnalysis.counts.by_unit.nested_execution, 3);
   assert.equal(defaultAnalysis.counts.operation_outcomes.unknown, 2);
   const linkedDirect = defaultAnalysis.events.find((e) => e.evidence.call_id === nativeCallId);
@@ -548,135 +551,6 @@ try {
       .cost_provenance,
     "catalog_or_mixed_recorded_total",
   );
-  const compactPath = join(transcripts, "transcript.jsonl");
-  const fullPath = join(transcripts, "transcript_full.jsonl");
-  const agyRows = [
-    {
-      step_index: 0,
-      type: "PLANNER_RESPONSE",
-      source: "MODEL",
-      status: "DONE",
-      created_at: date,
-      content: sentinel,
-      truncated_fields: ["content"],
-      model: "model-a",
-      input_tokens: 12,
-      cache_read_tokens: 4,
-      output_tokens: 7,
-      tool_calls: [
-        {
-          name: "call_mcp_tool",
-          args: {
-            ServerName: "context",
-            ToolName: "context",
-            Arguments: { action: "attach", selector: project },
-          },
-        },
-        {
-          name: "call_mcp_tool",
-          args: {
-            ServerName: "not-context",
-            ToolName: "context_project_ack",
-            Arguments: { id: project },
-          },
-        },
-      ],
-    },
-    {
-      step_index: 1,
-      type: "GENERIC",
-      source: "MODEL",
-      status: "ERROR",
-      error: sentinel,
-      content: "recorded generic result",
-      created_at: date,
-    },
-    {
-      step_index: 2,
-      type: "PLANNER_RESPONSE",
-      source: "MODEL",
-      created_at: date,
-      truncated_fields: ["tool_calls[0].args.Arguments"],
-      tool_calls: [
-        {
-          name: "call_mcp_tool",
-          args: { ServerName: "context_context", ToolName: "context_project_ack" },
-        },
-        { name: "context/context_project_ack", args: { id: project } },
-      ],
-    },
-  ];
-  await jsonl(compactPath, agyRows);
-  await jsonl(fullPath, [
-    {
-      step_index: 999,
-      type: "PLANNER_RESPONSE",
-      created_at: date,
-      tool_calls: Array.from({ length: 20 }, () => ({
-        name: "context_project_ack",
-        args: { id: project },
-      })),
-      content: sentinel,
-    },
-  ]);
-  for (const [id, selected] of [
-    ["detached", null],
-    ["current", project],
-    ["other", other],
-  ]) {
-    const path = id === "detached" ? compactPath : join(transcripts, id + ".jsonl");
-    if (path !== compactPath) await jsonl(path, agyRows);
-    await writeFile(
-      join(registry, id + ".json"),
-      JSON.stringify({ version: 1, session_id: id, selected, transcript_path: path }),
-    );
-  }
-  await writeFile(
-    join(registry, "stale.json"),
-    JSON.stringify({
-      version: 1,
-      session_id: "stale",
-      selected: null,
-      transcript_path: join(scratch, "not-authorized.jsonl"),
-    }),
-  );
-  await jsonl(join(scratch, "not-authorized.jsonl"), agyRows);
-  const agyFound = run([
-    "discover",
-    "--host",
-    "agy",
-    "--project",
-    project,
-    "--root",
-    registry,
-    "--transcript-root",
-    transcripts,
-  ]);
-  assert.equal(agyFound.counts.candidates, 3);
-  assert.ok(agyFound.coverage.reasons.includes("out_of_root"));
-  const agySource = agyFound.candidates.find((c) => c.current_binding === "detached").source;
-  assert.equal(agySource.path, compactPath);
-  const agyAnalysis = analyze([agySource]);
-  assert.equal(agyAnalysis.counts.by_unit.outer_native_call, 4);
-  assert.equal(agyAnalysis.counts.by_unit.nested_context_attempt, 2);
-  assert.equal(agyAnalysis.counts.operation_attribution.explicit_project, 2);
-  assert.equal(agyAnalysis.counts.operation_attribution.unknown, 1);
-  assert.equal(agyAnalysis.counts.generic_result_step_outcomes.error, 1);
-  assert.equal(agyAnalysis.counts.context_operation_totals_known, false);
-  assert.equal(agyAnalysis.counts.operation_outcomes.unknown, 3);
-  assert.equal(
-    agyAnalysis.usage.whole_window_host_recorded.reduce((sum, row) => sum + row.records, 0),
-    2,
-  );
-  assert.equal(agyAnalysis.usage.whole_window_host_recorded[0].amounts.input_tokens, 12);
-  // Partial native shapes must not advertise a known zero Context-operation total.
-  for (const [i, toolCalls] of ["unsupported", [null]].entries()) {
-    const malformedPath = join(scratch, `unsupported-agy-calls-${i}.jsonl`);
-    await jsonl(malformedPath, [{ ...agyRows[0], truncated_fields: [], tool_calls: toolCalls }]);
-    const incomplete = analyze([await pin(malformedPath, "agy")]);
-    assert.equal(incomplete.status, "partial");
-    assert.equal(incomplete.counts.context_operation_totals_known, false);
-  }
   const malformedPi = join(scratch, "unsupported-nested.jsonl");
   await jsonl(malformedPi, [
     header("unsupported-nested"),
@@ -691,26 +565,7 @@ try {
   const ambiguous = analyze([await pin(duplicatePi)]);
   assert.equal(ambiguous.status, "partial");
   assert.equal(ambiguous.counts.context_operation_totals_known, false);
-  const hostRead = read(agySource, "0", ["--limit", "5"], { sensitive: true });
-  assert.equal(hostRead.read.truncated_by_host, true);
-  assert.equal(hostRead.read.next_offset, 5);
-  const hostEnd = read(agySource, "0", ["--offset", "9999"]);
-  assert.equal(hostEnd.read.next_offset, null);
-  assert.equal(hostEnd.read.truncated_by_host, true);
-  assert.equal(
-    read(agySource, "2", ["--field", "arguments", "--call-index", "1"]).read.truncated_by_host,
-    false,
-  );
-  const intactArgs = read(agySource, "0", [
-    "--field",
-    "arguments",
-    "--call-index",
-    "0",
-    "--limit",
-    "10",
-  ]);
-  assert.equal(intactArgs.read.truncated_by_host, false);
-  console.log("PASS usage 4: independent call units/native usage/AGY exact binding and truncation");
+  console.log("PASS usage 4: independent call units/native usage/incomplete captures");
 
   // 5. Pins, explicit pages, whitelist and immutable source tree; malformed input is safe on both streams.
   const before = await tree(scratch);
@@ -790,14 +645,6 @@ try {
   const forbiddenPin = await pin(forbidden);
   for (let i = 0; i < 3; i++)
     assert.equal(read(forbiddenPin, "f" + i, [], { error: true }).error, "unsupported_entry");
-  const systemAgy = join(scratch, "system-agy.jsonl");
-  await jsonl(systemAgy, [
-    { step_index: 0, type: "GENERIC", source: "SYSTEM", created_at: date, content: sentinel },
-  ]);
-  assert.equal(
-    read(await pin(systemAgy, "agy"), "0", [], { error: true }).error,
-    "unsupported_entry",
-  );
   await assert.rejects(stat(store), { code: "ENOENT" });
   console.log("PASS usage 5: prefix pins/filtered call indexes/read whitelist/read-only safety");
   // SDK loading proof lives in retained tests/pi/package.mjs; no SDK/parser stubs here.

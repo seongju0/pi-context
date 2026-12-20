@@ -29,13 +29,13 @@ const evidenceToolNames = new Set(Object.keys(operations));
 // Native records stay invocation-local; only whitelisted facts leave the readers.
 export type Native = Record<string, any>;
 export type SourceRef = {
-  host: "pi" | "agy";
+  host: "pi";
   path: string;
   snapshot_bytes: number;
   sha256: string;
   file_size_at_capture: number;
   session_id?: string;
-  identity_basis: "pi_header" | "agy_registry_binding" | "explicit_locator";
+  identity_basis: "pi_header" | "explicit_locator";
 };
 export type RecordRef = { value: Native; line: number; byte_start: number; byte_end: number };
 export type Snapshot = {
@@ -131,16 +131,14 @@ export function sourceRef(raw: string): SourceRef {
   }
   if (
     !object(s) ||
-    !["pi", "agy"].includes(s.host) ||
+    s.host !== "pi" ||
     typeof s.path !== "string" ||
     !isAbsolute(s.path) ||
-    !["pi_header", "agy_registry_binding", "explicit_locator"].includes(s.identity_basis) ||
+    !["pi_header", "explicit_locator"].includes(s.identity_basis) ||
     !/^[a-f0-9]{64}$/.test(s.sha256) ||
     ![s.snapshot_bytes, s.file_size_at_capture].every((n) => Number.isSafeInteger(n) && n >= 0) ||
     s.snapshot_bytes > s.file_size_at_capture ||
-    (s.identity_basis === "pi_header" && (s.host !== "pi" || !nativeId(s.session_id))) ||
-    (s.identity_basis === "agy_registry_binding" &&
-      (s.host !== "agy" || !nativeId(s.session_id))) ||
+    (s.identity_basis === "pi_header" && !nativeId(s.session_id)) ||
     (s.session_id !== undefined && !nativeId(s.session_id)) ||
     Object.keys(s).some(
       (k) =>
@@ -172,12 +170,7 @@ export class Budget {
   reason(reason: string) {
     if (!this.reasons.includes(reason)) this.reasons.push(reason);
   }
-  async snapshot(
-    path: string,
-    host: "pi" | "agy",
-    pin?: SourceRef,
-    registry = false,
-  ): Promise<Snapshot> {
+  async snapshot(path: string, pin?: SourceRef): Promise<Snapshot> {
     let canonical: string;
     try {
       canonical = await realpath(path);
@@ -270,36 +263,31 @@ export class Budget {
         const data = chunk.subarray(0, bytesRead);
         hash.update(data);
         this.bytes += bytesRead;
-        if (registry) {
-          length += bytesRead;
-          if (length <= this.limits["max-file-bytes"]) pieces.push(data);
-        } else {
-          let cursor = 0;
-          for (let i = 0; i < data.length; i++)
-            if (data[i] === 10) {
-              const part = data.subarray(cursor, i);
-              length += part.length;
-              if (length > this.limits["max-line-bytes"]) {
-                oversized = true;
-                pieces = [];
-              } else if (!oversized) pieces.push(part);
-              consume(position + i + 1);
-              cursor = i + 1;
-            }
-          const part = data.subarray(cursor);
-          length += part.length;
-          if (length > this.limits["max-line-bytes"]) {
-            oversized = true;
-            pieces = [];
-          } else if (!oversized) pieces.push(part);
-        }
+        let cursor = 0;
+        for (let i = 0; i < data.length; i++)
+          if (data[i] === 10) {
+            const part = data.subarray(cursor, i);
+            length += part.length;
+            if (length > this.limits["max-line-bytes"]) {
+              oversized = true;
+              pieces = [];
+            } else if (!oversized) pieces.push(part);
+            consume(position + i + 1);
+            cursor = i + 1;
+          }
+        const part = data.subarray(cursor);
+        length += part.length;
+        if (length > this.limits["max-line-bytes"]) {
+          oversized = true;
+          pieces = [];
+        } else if (!oversized) pieces.push(part);
         position += bytesRead;
       }
       if (length || oversized) consume(boundary, true);
       const sha256 = hash.digest("hex");
       if (pin && sha256 !== pin.sha256) fail("pin_mismatch");
       const source: SourceRef = pin ?? {
-        host,
+        host: "pi",
         path: canonical,
         snapshot_bytes: boundary,
         sha256,
@@ -364,10 +352,10 @@ export function evidence(
   call_index?: number,
   nested_id?: string,
 ): EvidenceRef {
-  const entry = snapshot.source.host === "pi" ? record.value.id : record.value.step_index;
+  const entry = record.value.id;
   const blocks = record.value.message?.content;
   const call =
-    snapshot.source.host === "pi" && call_index !== undefined && Array.isArray(blocks)
+    call_index !== undefined && Array.isArray(blocks)
       ? blocks.filter((b: unknown) => object(b) && b.type === "toolCall")[call_index]
       : undefined;
   return {
@@ -380,11 +368,7 @@ export function evidence(
     ...(call_index !== undefined ? { call_index } : {}),
     ...(callId(call?.id) ? { call_id: call.id } : {}),
     ...(nested_id ? { nested_id } : {}),
-    ...(snapshot.source.host === "pi"
-      ? {
-          uri: `pi-history:v1/${encodeURIComponent(snapshot.source.session_id ?? "unknown")}/${encodeURIComponent(entry)}`,
-        }
-      : {}),
+    uri: `pi-history:v1/${encodeURIComponent(snapshot.source.session_id ?? "unknown")}/${encodeURIComponent(entry)}`,
   };
 }
 export function toolName(value: unknown): string | undefined {

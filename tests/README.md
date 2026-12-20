@@ -1,8 +1,8 @@
-# Testing Context
+# Testing pi-context
 
 Start where a caller starts. Follow the request through real collaborators to the result and persisted state. Extend an existing scenario before adding a harness.
 
-A library call, stdio conversation or SDK session can prove a contract without a live model. It can't prove every host UI or what an agent will decide.
+A library call or Pi SDK session can prove a contract without a live model. It can't prove every host UI or what an agent will decide.
 
 ## Run the checks
 
@@ -10,11 +10,10 @@ Use Node.js 26+ and the checkout's installed dependencies (`npm ci` from the rep
 
 ```sh
 npm run check     # lint, formatting, typecheck, then available suites
-npm test          # core + MCP + usage + Pi when the Pi SDK is available
+npm test          # core + usage + Pi when the Pi SDK is available
 npm run test:core # real SQLite library/storage scenarios
-npm run test:mcp  # stdio MCP, hook/launcher subprocesses and status UI boundaries
 npm run test:pi   # Pi SDK discovery, tools, lifecycle, scoped-reader and skill-loading scenarios
-npm run test:usage # real read-only CLI over synthetic Pi/AGY native files
+npm run test:usage # real read-only CLI over synthetic Pi native files
 ```
 
 The runner finds a globally installed `@earendil-works/pi-coding-agent` or accepts its absolute package directory in `PI_TEST_PACKAGE_ROOT`:
@@ -35,7 +34,7 @@ Tests create disposable stores, session files, and transcripts under temporary d
 
 ### Brief/index acceptance boundary
 
-Extend the SDK and stdio journeys for schema4/Project5 and orientation model 3:
+Extend the Pi SDK journeys for schema4/Project5 and orientation model 3:
 
 - Check exact Brief text beyond 45,000 characters, reusable read targets, strict pins and receipt parity.
 - Cover outcome consent, exact replay at the question cap, stale or retired calls without UI, old journal refresh and current-only grants.
@@ -43,27 +42,24 @@ Extend the SDK and stdio journeys for schema4/Project5 and orientation model 3:
 
 ## Choose the existing owner
 
-| Contract                                                                   | Extend                   | What should stay real                                                           |
-| -------------------------------------------------------------------------- | ------------------------ | ------------------------------------------------------------------------------- |
-| Project mutations, artifacts, history, references, prerequisites, rollback | `core/domain.mjs`        | Library entry points and SQLite transactions/readback                           |
-| Knowledge maintenance, links, replay, unified discovery and paging         | `core/library.mjs`       | Domain operations, receipt table, revisions, and downstream readers             |
-| Store selection, unsupported roots and existing-only reads                 | `core/storage.mjs`       | Filesystem and current-schema SQLite stores                                     |
-| Advertised tools, session isolation, attachment, mutations and readback    | `mcp/server.mjs`         | SDK client → stdio server subprocess → library → disposable store/session files |
-| Hook input/output and plugin launch paths                                  | `mcp/hooks.mjs`          | Hook/launcher subprocesses and synthetic host payloads                          |
-| CLI statusline, Desktop sidecar status and session-pointer discovery       | `mcp/antigravity-ui.mjs` | Statusline/launcher subprocesses, loopback HTTP and disposable session files    |
-| Extension discovery, scoped-reader composition and portable usage skill    | `pi/package.mjs`         | Real Pi extension/skill loaders, physical helper path and generated wrapper     |
-| Pi tools, approvals, journal projection and lifecycle                      | `pi/projects.mjs`        | Real SDK loader/argument validation, extension handlers, library, and SQLite    |
-| Offline usage discovery, native accounting, pins and selected field pages  | `usage.mjs`              | Real CLI subprocesses and disposable synthetic Pi/AGY files, no live sources    |
+| Contract                                                                   | Extend             | What should stay real                                                        |
+| -------------------------------------------------------------------------- | ------------------ | ---------------------------------------------------------------------------- |
+| Project mutations, artifacts, history, references, prerequisites, rollback | `core/domain.mjs`  | Library entry points and SQLite transactions/readback                        |
+| Knowledge maintenance, links, replay, unified discovery and paging         | `core/library.mjs` | Domain operations, receipt table, revisions, and downstream readers          |
+| Store selection, unsupported roots and existing-only reads                 | `core/storage.mjs` | Filesystem and current-schema SQLite stores                                  |
+| Extension discovery, scoped-reader composition and portable usage skill    | `pi/package.mjs`   | Real Pi extension/skill loaders, physical helper path and generated wrapper  |
+| Pi tools, approvals, journal projection and lifecycle                      | `pi/projects.mjs`  | Real SDK loader/argument validation, extension handlers, library, and SQLite |
+| Offline usage discovery, native accounting, pins and selected field pages  | `usage.mjs`        | Real CLI subprocesses and disposable synthetic Pi files, no live sources     |
 
-The usage suite needs no installed Pi SDK. Run it directly with `node tests/usage.mjs`, through `npm run test:usage`, or with `node tests/run.mjs --usage`. Its scenarios preserve source bytes/trees and cover shared scan/output budgets, privacy-safe diagnostics, branches/windows, explicit copied ancestry, direct/nested usage, compact AGY host truncation and whitelisted field reads. Skill-loader checks establish packaging/path discovery, not automatic model activation; no live source crawl or paid model trial is part of these tests.
+The usage suite needs no installed Pi SDK. Run it directly with `node tests/usage.mjs`, through `npm run test:usage`, or with `node tests/run.mjs --usage`. Its scenarios preserve source bytes/trees and cover shared scan/output budgets, privacy-safe diagnostics, branches/windows, explicit copied ancestry, direct/nested usage and whitelisted field reads. Skill-loader checks establish packaging/path discovery, not automatic model activation; no live source crawl or paid model trial is part of these tests.
 
-These suites own different boundaries. Do not repeat every domain permutation through every adapter.
+These suites own different boundaries. Do not repeat every domain permutation through the Pi adapter.
 
 ## Patterns to follow
 
 ### 1. Conversation → mutation → fresh readback
 
-`mcp/server.mjs` connects a real MCP client, creates and attaches a project, updates metadata and the intrinsic Brief, then reads saved state and the SQL catalog through tools. Its artifact scenario saves a document, reads pinned lines, and applies a real anchored edit.
+`pi/projects.mjs` exercises tool calls through the real Pi loader, validates arguments, commits changes and reads saved state through the core and SQLite. Extend its metadata, Brief and pinned-document journeys.
 
 For a new behavior, extend that journey and assert the user-visible outcome through a subsequent read. Do not stop at “the handler returned success” or replace the library writer with a stub. A fresh read through the API—or a reopened client/process when restart continuity is the behavior under test—should expose a missing or incorrect write.
 
@@ -71,7 +67,7 @@ For a new behavior, extend that journey and assert the user-visible outcome thro
 
 Use a realistic bad action: a stale revision, missing approval, malformed request, or an out-of-scope document. Assert the rejection **and** unchanged persisted state. Where meaningful, follow it with the valid action so the test also catches an accidentally unusable recovery path.
 
-For example, the MCP conversation verifies that a malformed acknowledgement cannot unlock detach. Core scenarios compare history/receipt counts around rejected mutations. Keep distinct authorization, wrong-session, cancellation, rollback, and partial-effect protections rather than collapsing them into one generic error assertion.
+For example, Pi tool scenarios verify acknowledgement and detach through real handlers. Core scenarios compare history/receipt counts around rejected mutations. Keep distinct authorization, wrong-session, cancellation, rollback, and partial-effect protections rather than collapsing them into one generic error assertion.
 
 ### 3. Accepted write → retry → same outcome
 

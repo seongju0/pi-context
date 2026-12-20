@@ -393,9 +393,7 @@ export function origins(
   parsed: Parsed[],
   cohort: Set<string>,
 ): Map<string, { bucket: string; identity?: string; origin?: Native }> {
-  const sessions = new Map(
-    parsed.filter((p) => p.snapshot.source.host === "pi").map((p) => [p.snapshot.source.path, p]),
-  );
+  const sessions = new Map(parsed.map((p) => [p.snapshot.source.path, p]));
   const indexes = new Map<string, Map<string, RecordRef[]>>();
   for (const [path, session] of sessions) {
     const index = new Map<string, RecordRef[]>();

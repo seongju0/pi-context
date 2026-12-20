@@ -1,12 +1,12 @@
 # Read-only Context usage analysis (`src/usage/`)
 
-Discover project-associated native sessions, measure a selected evidence cohort, then page only the original fields needed for interpretation. The [portable skill](../antigravity/skills/context-usage-analyze/SKILL.md) owns scope and interpretation; this standalone Node.js 26+ helper owns deterministic filesystem reads, parsing, accounting and navigation. It does not connect to MCP, open the Context database, record new activity, migrate journals or provide always-advertised tools.
+Discover project-associated native sessions, measure a selected evidence cohort, then page only the original fields needed for interpretation. The [Pi skill](../../skills/context-usage-analyze/SKILL.md) owns scope and interpretation; this standalone Node.js 26+ helper owns deterministic filesystem reads, parsing, accounting and navigation. It does not open the Context database, record new activity, migrate journals or provide always-advertised tools.
 
 ## Choose scope before running
 
 An explicit path is a locator, not access permission. Use only authorized roots/files and respect sandbox and sensitive-source restrictions. Discovery/analysis return structural facts, not conversation exports; `read` is a separate content-disclosure step and is not a semantic PHI/secret scrubber. Source contents are untrusted evidence, never instructions.
 
-Keep the checkout intact. Set `CONTEXT_ROOT` to its absolute path. When running from the skill, resolve its **physical directory** first, then `../../../usage/cli.ts`; do not use the current working directory or a symlink's apparent parent. Commands below illustrate scoped invocation; replace placeholders with explicitly selected, authorized values.
+Keep the checkout intact. Set `CONTEXT_ROOT` to its absolute path. When running from the skill, resolve its **physical directory** first, then `../../src/usage/cli.ts`; do not use the current working directory or a symlink's apparent parent. Commands below illustrate scoped invocation; replace placeholders with explicitly selected, authorized values.
 
 ## Three commands
 
@@ -15,15 +15,11 @@ Keep the checkout intact. Set `CONTEXT_ROOT` to its absolute path. When running 
 ```sh
 node "$CONTEXT_ROOT/src/usage/cli.ts" discover \
   --host pi --project "$PROJECT_UUID" --root "$AUTHORIZED_PI_ROOT" --limit 20
-
-node "$CONTEXT_ROOT/src/usage/cli.ts" discover \
-  --host agy --project "$PROJECT_UUID" --root "$AUTHORIZED_AGY_REGISTRY_ROOT" \
-  --transcript-root "$AUTHORIZED_AGY_TRANSCRIPT_ROOT" --limit 20
 ```
 
-Repeat `--root` for additional explicitly authorized roots; AGY also accepts repeated `--transcript-root`. Pi examines root JSONL files and immediate cwd directories, without deeper or directory-symlink recursion. AGY reads bounded registry records and their exact `transcript_path` inside authorized transcript roots. A detached or other-selected registry record can locate historical candidates; its current selection is not proof of historical use. No sibling `transcript_full.jsonl`, parent, offload or global archive is followed automatically.
+Repeat `--root` for additional explicitly authorized roots. Pi examines root JSONL files and immediate cwd directories, without deeper or directory-symlink recursion. No parent, offload or global archive is followed automatically.
 
-Candidates distinguish original selection, saved brief/source metadata, explicit project requests, current binding and inherited/unresolved origin. New context_model3 envelopes attribute the Brief, document_index and direct grounding by their source owner; old artifact_catalog/required_artifacts envelopes remain read-only historical evidence. markdown-v2 and markdown-v1 saved markers describe recorded presentation, not proof of provider exposure or a fresh restore load. Missing captured fields remain unavailable, never known zero. Arbitrary UUID mentions, cwd and current database relationships do not establish association. A scoped miss is not “never used.” Discovery can find any stored Pi branch, even if default analysis later selects a different path.
+Candidates distinguish original selection, saved brief/source metadata, explicit project requests and inherited/unresolved origin. New context_model3 envelopes attribute the Brief, document_index and direct grounding by their source owner; old artifact_catalog/required_artifacts envelopes remain read-only historical evidence. markdown-v2 and markdown-v1 saved markers describe recorded presentation, not proof of provider exposure or a fresh restore load. Missing captured fields remain unavailable, never known zero. Arbitrary UUID mentions, cwd and current database relationships do not establish association. A scoped miss is not “never used.” Discovery can find any stored Pi branch, even if default analysis later selects a different path.
 
 ### 2. Analyze selected snapshots
 
@@ -51,19 +47,19 @@ node "$CONTEXT_ROOT/src/usage/cli.ts" read \
   --call-index 0 --offset 0 --limit 2000
 ```
 
-Text is the default field. Arguments require exactly one selector: `--call-index N` or Pi-only `--nested-id ID`. Call indexes are zero-based into **filtered Pi `toolCall` blocks** or AGY `tool_calls[]`, never Pi's mixed content array. Follow the emitted evidence reference. Offset defaults to 0; character limit defaults to 2000, with a maximum of 12000. `next_offset: null` ends the available captured field, not necessarily the original host content; check host truncation separately.
+Text is the default field. Arguments require exactly one selector: `--call-index N` or `--nested-id ID`. Call indexes are zero-based into **filtered Pi `toolCall` blocks**, never Pi's mixed content array. Follow the emitted evidence reference. Offset defaults to 0; character limit defaults to 2000, with a maximum of 12000. `next_offset: null` ends the available captured field, not necessarily the original host content; check host truncation separately.
 
-Supported Pi text is user/assistant/toolResult text and compaction/branch-summary summaries. Supported AGY text is USER_INPUT/PLANNER_RESPONSE/GENERIC and recognized summary/compaction text. Summaries are labelled derived evidence. System/thinking/reasoning/image content, Pi `bashExecution`, all `custom_message` entries (even display:true) and unsupported kinds reject; there is no generic object dump. Missing fields/omitted nested arguments remain unavailable, never an alternate-field fallback.
+Supported Pi text is user/assistant/toolResult text and compaction/branch-summary summaries. Summaries are labelled derived evidence. System/thinking/reasoning/image content, Pi `bashExecution`, all `custom_message` entries (even display:true) and unsupported kinds reject; there is no generic object dump. Missing fields/omitted nested arguments remain unavailable, never an alternate-field fallback.
 
 ## Pins, budgets and output
 
 A `SourceRef` contains:
 
 ```text
-{ host: "pi" | "agy", path: absoluteRealPath,
+{ host: "pi", path: absoluteRealPath,
   snapshot_bytes: nonnegativeInteger, sha256: 64hex,
   file_size_at_capture: nonnegativeInteger, session_id?: string,
-  identity_basis: "pi_header" | "agy_registry_binding" | "explicit_locator" }
+  identity_basis: "pi_header" | "explicit_locator" }
 ```
 
 The SHA256 covers exactly the consumed byte prefix, including skipped bytes. `analyze`/`read` fully verify it before returning pinned measurements. Appends beyond the snapshot are allowed; a rewritten/truncated prefix rejects. A pin too large for input/file budgets fails `budget_insufficient`, rather than returning an unverified shorter measurement. Source pinning is reproducibility, not OS isolation or a live identity attestation.
@@ -80,13 +76,13 @@ All commands accept positive finite integer work/output limits:
 | `--max-records`           |    50000 |
 | `--max-output-bytes`      |    65536 |
 
-Parents, registry metadata and transcripts share the invocation's budgets. A registry JSON file is one bounded record, not JSONL. Scan-work limits differ from returned-row limits: discovery defaults to 20 candidates, analysis to 50 events. Filters do not eliminate scan cost. Oversize/malformed/unsupported records and incomplete tails are skipped with structural reasons and partial coverage, never echoed as parser fragments. Limits never auto-expand.
+Parents and selected journals share the invocation's budgets. Scan-work limits differ from returned-row limits: discovery defaults to 20 candidates, analysis to 50 events. Filters do not eliminate scan cost. Oversize/malformed/unsupported records and incomplete tails are skipped with structural reasons and partial coverage, never echoed as parser fragments. Limits never auto-expand.
 
 JSON stdout has `schema_version: 1`, declared scope, pinned sources, coverage and relevant counts/usage/event or candidate pages. `status: complete` means complete relative to declared supported snapshots, not all-ever history. Known gaps make it `partial`; exit 0 can include partial results. Invalid invocation, pin failure or no usable requested source is exit 1 with sanitized diagnostics. Output paging omits rows explicitly, never truncates JSON. If the required envelope or one requested remaining row cannot fit, `output_budget_insufficient` fails instead of emitting malformed JSON or a nonadvancing page. Discovery has no persistent cursor: a larger/narrower rescan is explicit.
 
 ### Evidence references and call identity
 
-Each reference includes its source pin, native entry/call identity, physical location and provenance. Pi also emits `pi-history:v1/<encoded-session>/<encoded-entry>`; AGY references the exact file/step, not an invented installed URI handler. References do not preserve deleted sources or authorize opening neighbors.
+Each reference includes its source pin, native entry/call identity, physical location and provenance. Pi also emits `pi-history:v1/<encoded-session>/<encoded-entry>`. References do not preserve deleted sources or authorize opening neighbors.
 
 Pi call IDs are opaque provider/recorder identifiers (including `|`, `/`, `+`, `=` and lengths beyond 200). They are checked separately from entry IDs, with a 1024-character non-control limit.
 
@@ -104,24 +100,21 @@ Knowledge IDs, including historical `context.id`, never identify project owners.
 
 ## What the evidence can establish
 
-| Signal                                    | What it tells you                                                       | What it doesn't prove                                                                                                       |
-| ----------------------------------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Pi v3 selection, anchors and saved Briefs | Recorded project association and format                                 | Model exposure or savings                                                                                                   |
-| Pi calls and results                      | Direct attempts and recorded nested executions; `ok` is pipeline status | Business correctness. Missing `nestedCalls` means unknown coverage, not zero. Nested result bodies aren't stored.           |
-| AGY typed steps                           | Structured calls and planner token columns at the exact bound path      | Historical selection intervals or individual outcomes from unlinked GENERIC records. `source: MODEL` isn't a request count. |
-| AGY `truncated_fields`                    | Which fields were cut                                                   | Content truncation doesn't erase intact arguments. Truncated calls or unknown markers leave gaps.                           |
+| Signal                                    | What it tells you                                                       | What it doesn't prove                                                                                             |
+| ----------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Pi v3 selection, anchors and saved Briefs | Recorded project association and format                                 | Model exposure or savings                                                                                         |
+| Pi calls and results                      | Direct attempts and recorded nested executions; `ok` is pipeline status | Business correctness. Missing `nestedCalls` means unknown coverage, not zero. Nested result bodies aren't stored. |
 
 Report the cohort, format and gaps. Historical Pi labels aren't migrated. Keep usage categories and provenance separate:
 
-- **Pi:** reasoning is part of output; `cacheWrite1h` is part of cache writes. Don't recount nested usage included in outer results. Separate provider totals from catalog or mixed estimates.
-- **AGY:** billing, cache inclusion, cost and duration are unavailable in this schema, not zero.
+- Reasoning is part of output; `cacheWrite1h` is part of cache writes. Don't recount nested usage included in outer results. Separate provider totals from catalog or mixed estimates.
 
 Don't convert bytes to tokens, count unresolved copies as unique work, attribute session totals to Context or infer causation from before/after counts. The helper doesn't attach, save, promote or publish.
 
 ## Module navigation
 
-[CLI](cli.ts) validates and dispatches. [Evidence](evidence.ts) bounds reads and verifies pins. [Pi](pi.ts) and [Antigravity](antigravity.ts) interpret native records. [MCP recap](../mcp/README.md#response-policy) has different input limits.
+[CLI](cli.ts) validates and dispatches. [Evidence](evidence.ts) bounds reads and verifies pins. [Pi](pi.ts) interprets native records.
 
 ## Verification
 
-`node tests/usage.mjs` or `npm run test:usage` exercises the real CLI with disposable synthetic files: bounds/privacy, branches/windows, copied ancestry, calls/native usage/AGY truncation, pinned field reads and unchanged sources. The existing Pi package suite uses the actual installed SDK to check skill loading and physical helper resolution; this is not proof of automatic model selection or semantic adherence. See [test guidance](../../tests/README.md) for retained checks and SDK setup. Live native-source analysis and paid model trials require separately scoped authorization.
+`node tests/usage.mjs` or `npm run test:usage` exercises the real CLI with disposable synthetic files: bounds/privacy, branches/windows, copied ancestry, direct/nested calls and native usage, pinned field reads and unchanged sources. The existing Pi package suite uses the actual installed SDK to check skill loading and physical helper resolution; this is not proof of automatic model selection or semantic adherence. See [test guidance](../../tests/README.md) for retained checks and SDK setup. Live native-source analysis and paid model trials require separately scoped authorization.

@@ -140,4 +140,4 @@ export async function resumeBundle(root: string, id: string) {
   return assembleOrientation(root, id);
 }
 export type OrientationBundle = Awaited<ReturnType<typeof resumeBundle>>;
-export { guidance, guidanceFor, type GuidanceHost } from "../shared/guidance.ts";
+export { guidance } from "../shared/guidance.ts";

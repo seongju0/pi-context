@@ -12,21 +12,21 @@ pi -e "$CONTEXT_ROOT/src/pi/index.ts"
 
 # Persistent install: expose the adapter and its adjacent reader helpers.
 mkdir -p "$HOME/.pi/agent/extensions"
-ln -s "$CONTEXT_ROOT/src/pi" "$HOME/.pi/agent/extensions/context"
+ln -s "$CONTEXT_ROOT/src/pi" "$HOME/.pi/agent/extensions/pi-context"
 
 # Alternatively, link the repository root; package.json selects the extension.
-ln -s "$CONTEXT_ROOT" "$HOME/.pi/agent/extensions/context"
+ln -s "$CONTEXT_ROOT" "$HOME/.pi/agent/extensions/pi-context"
 ```
 
-The two persistent links are alternatives, not sequential steps. Inspect any existing installation instead of overwriting it. Pi must itself run under Node 26+; reloading extensions cannot upgrade the running Node process. [Store configuration](../core/README.md#storage-configuration) is shared with other integrations.
+The two persistent links are alternatives, not sequential steps. Inspect any existing installation instead of overwriting it. Pi must itself run under Node 26+; reloading extensions cannot upgrade the running Node process. [Store configuration](../core/README.md#storage-configuration) keeps its existing paths and identities.
 
 ## Optional usage-analysis skill
 
-The portable [context-usage-analyze skill](../antigravity/skills/context-usage-analyze/SKILL.md) is separate from the extension's 7 tools. To expose it in a new Pi session without a persistent install, use:
+The portable [context-usage-analyze skill](../../skills/context-usage-analyze/SKILL.md) is separate from the extension's 7 tools. To expose it in a new Pi session without a persistent install, use:
 
 ```sh
 pi -e "$CONTEXT_ROOT/src/pi/index.ts" \
-  --skill "$CONTEXT_ROOT/src/antigravity/skills/context-usage-analyze"
+  --skill "$CONTEXT_ROOT/skills/context-usage-analyze"
 ```
 
 Keep the checkout intact; the skill resolves its [read-only CLI](../usage/README.md) from its physical directory, including through symlinks. Explicit roots/snapshots and selected content pages govern each analysis; loading the skill does not scan journals, attach a project or initialize the database. SDK loading/path tests do not establish automatic model selection or semantic savings. Existing sessions are not automatically reloaded or reconfigured.
