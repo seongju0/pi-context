@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import { mutate, type Located } from "./storage.ts";
 import { requireId } from "./state.ts";
@@ -109,15 +110,16 @@ function editBody(bytes: Uint8Array, edits: ArtifactEdit[]) {
 }
 
 function currentSource(root: string, owner: string, id: string, version?: string) {
-  return withRead(root, (db, root) => {
-    const row = db.prepare("SELECT id,document FROM owners WHERE id=?").get(owner);
-    if (!row) throw new Error("Artifact owner not found");
-    const document = decodeOwner(db, root, row).documents.find((document) => document.id === id);
-    if (!document) throw new Error("Artifact not found");
-    if (version !== undefined && version !== document.current_version)
-      throw new Error("Artifact changed; obtain the current version and read again");
-    return { document, bytes: documentBytes(db, owner, id, document.current_version) };
-  });
+  return withRead(root, (db, root) => sourceInRead(db, root, owner, id, version));
+}
+function sourceInRead(db: DatabaseSync, root: string, owner: string, id: string, version?: string) {
+  const row = db.prepare("SELECT id,document FROM owners WHERE id=?").get(owner);
+  if (!row) throw new Error("Artifact owner not found");
+  const document = decodeOwner(db, root, row).documents.find((document) => document.id === id);
+  if (!document) throw new Error("Artifact not found");
+  if (version !== undefined && version !== document.current_version)
+    throw new Error("Artifact changed; obtain the current version and read again");
+  return { document, bytes: documentBytes(db, owner, id, document.current_version) };
 }
 export async function readArtifactLines(
   root: string,
@@ -316,6 +318,12 @@ export async function saveArtifact(
   );
   return { ...updated, artifact_id };
 }
+function validateContinuation(offset: number, expectedVersion?: string) {
+  if (offset > 0 && !expectedVersion)
+    throw new Error(
+      "Continuation requires expected_version from the first page. Pass its version with next_offset as offset.",
+    );
+}
 export async function readArtifactPage(
   root: string,
   item: Located,
@@ -324,14 +332,25 @@ export async function readArtifactPage(
   limit = PAGE_CHARS,
   expectedVersion?: string,
 ) {
-  if (offset > 0 && !expectedVersion)
-    throw new Error(
-      "Continuation requires expected_version from the first page. Pass its version with next_offset as offset.",
-    );
-  const { document, bytes } = currentSource(root, item.todo.id, artifactId, expectedVersion);
+  validateContinuation(offset, expectedVersion);
+  return withRead(root, (db, root) =>
+    artifactPageInRead(db, root, item.todo.id, artifactId, offset, limit, expectedVersion),
+  );
+}
+export function artifactPageInRead(
+  db: DatabaseSync,
+  root: string,
+  owner: string,
+  artifactId: string,
+  offset = 0,
+  limit = PAGE_CHARS,
+  expectedVersion?: string,
+) {
+  validateContinuation(offset, expectedVersion);
+  const { document, bytes } = sourceInRead(db, root, owner, artifactId, expectedVersion);
   const { text, ...page } = textPage(bytes.toString("utf8"), offset, limit);
   return {
-    id: item.todo.id,
+    id: owner,
     artifact_id: artifactId,
     version: document.current_version,
     role: document.role,

@@ -4,29 +4,35 @@
 
 A new agent can see where the work stands, what you’ve tried and why you chose this approach. That understanding stays available even after repeated conversation compactions.
 
+[Pi CLI](src/pi/README.md) and [Pi Roam](src/roam/README.md) share one local SQLite database. Use the CLI to create and maintain project memory. Roam can find projects, attach them, search passages and read documents, but it can’t save changes to project memory.
+
+The Roam plugin is on by default after installation. To grant access, add **Project memory** to a workspace or session. Sessions that inherit the setting can discover **all local projects**, not just the one matching the current folder.
+
 ## How it works
 
 1. **Attach a project.** The agent gets a Brief and a topic index. The Brief explains where the work stands, what’s unresolved and which constraints matter.
 2. **Follow the reasoning.** Open a topic for the decision, alternatives and evidence. Search when you don’t know where to look.
-3. **Update what changed.** Keep decisions, constraints and open questions current. Leave routine activity in Git and the conversation.
+3. **Update what changed in Pi CLI.** Keep decisions, constraints and open questions current. Leave routine activity in Git and the conversation.
 
 The agent chooses what to save. Context doesn’t record every turn, and a saved decision doesn’t grant permission to act.
 
 ## Architecture
 
-Each [Pi session](src/pi/README.md) chooses its own project. Sessions using the same database share project memory, not conversation history.
+Each CLI or Roam session chooses its own project. Sessions using the same database share project memory, not conversation history.
 
 ```mermaid
 flowchart LR
-    Pi["Pi extension"] -->|Tool calls| Core["TypeScript core"]
+    Roam["Pi Roam plugin"] -->|Read requests| Core
+    Pi["Pi CLI extension"] -->|Tool calls| Core["TypeScript core"]
     Core -->|Validated changes| DB[("Local SQLite")]
     DB -->|Brief and topic index| Core
     Core -->|On attach or refresh| Pi
+    Core -->|Current Brief and index| Roam
 ```
 
 The [core](src/core/README.md) validates changes and keeps revision history. After Pi compacts a conversation, the extension reloads the Brief and index on the next normal request.
 
-## Tools available to the agent
+## Pi CLI tools
 
 | Tool                | Use it to                                                                         |
 | ------------------- | --------------------------------------------------------------------------------- |

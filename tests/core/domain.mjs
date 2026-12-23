@@ -336,6 +336,18 @@ try {
     let item = await storage.create(root, "project", "Memory flow", "Original goal");
     const owner = item.todo.id;
     const brief = item.documents[0];
+    // Bad requests must still fail before an initializing CLI read opens a missing store.
+    const absent = join(scratch, "invalid-read");
+    await assert.rejects(
+      artifacts.readArtifactPage(absent, item, brief.id, 1),
+      /Continuation requires/,
+    );
+    await assert.rejects(knowledge.searchKnowledge(absent, { query: " " }), /non-whitespace/);
+    await assert.rejects(
+      knowledge.searchKnowledge(absent, { query: "goal" }, AbortSignal.abort()),
+      { name: "AbortError" },
+    );
+    assert.equal(existsSync(absent), false);
     assert.equal(item.todo.version, 5);
     assert.equal(item.documents.length, 1);
     assert.equal(brief.role, "brief");

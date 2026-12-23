@@ -1,0 +1,409 @@
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { mkdtempSync, rmSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import {
+  BACKGROUND_CONTEXT as ctx,
+  until,
+  callerKeyOf,
+  Workspace,
+} from "@earendil-works/pi-roam/v1";
+import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import { OneThing, SessionAccess, Things } from "@earendil-works/pi-roam/v1/server";
+import {
+  testServer,
+  testHarness,
+  owner,
+  person,
+  TEST_MODEL_PROVIDER,
+} from "@earendil-works/pi-roam/v1/testing";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
+import { Memory, Panel } from "../../src/roam/contract.ts";
+import { saveArtifact } from "../../src/core/projects/artifacts.ts";
+import { create } from "../../src/core/projects/storage.ts";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+
+test("Roam reads a core fixture through Code Mode and restores the prompt after restart and compaction", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-context-roam-"));
+
+  try {
+    const path = join(dir, "roam-fixture.sqlite");
+    process.env.CONTEXT_STORE_PATH = process.env.PI_CONTEXT_ROAM_FIXTURE = path;
+    const title = "Synthetic continuity 7824";
+    const row = await create(path, "project", title, "Exercise the adapter");
+    const neighbor = await create(path, "project", "Synthetic continuity alternate", "Other owner");
+    const topic = await saveArtifact(path, row.todo.id, row.todo.revision, {
+      title: "Design notes",
+      description: "Detailed rules",
+      kind: "design",
+      lifecycle: "current",
+      required: false,
+      body: "Secret topic wording only in a document",
+    });
+    const brief = topic.documents.find((d) => d.role === "brief")!;
+    const updated = await saveArtifact(path, row.todo.id, topic.todo.revision, {
+      id: brief.id,
+      expected_version: brief.current_version,
+      body: "Use the agreed scope, not the prototype.",
+    });
+    const server = await testServer({ plugins: [root, TEST_MODEL_PROVIDER] }, ctx);
+    const h = await testHarness(server, { plugins: [root] }, ctx).catch(async (error) => {
+      await server.close(ctx);
+      throw error;
+    });
+    try {
+      const principal = await owner(server, ctx);
+      const workspace = h.workspace;
+      const privacy = (value: boolean, workspace = h.workspace) =>
+        server.host.root(
+          async (c) => {
+            const here = await c.get(Workspace, { workspace });
+            await here.setPrivate!({ private: value }, c);
+          },
+          ctx,
+          { principal },
+        );
+      await privacy(false);
+      const parent = await server.host.root(async (c) => (await c.get(Things, {})).pi({}, c), ctx);
+      const enable = (
+        workspace = parent,
+        input: object = { allowLocalReads: true },
+        maker = principal,
+      ) =>
+        server.host.root(
+          async (c) => {
+            const here = await c.get(Workspace, { workspace });
+            return here.makeThing!({ kind: Memory.name, name: "Fixture", input }, c);
+          },
+          ctx,
+          { principal: maker },
+        );
+      await assert.rejects(enable(parent, {}));
+      await assert.rejects(enable(parent, { allowLocalReads: false }));
+      const { thing } = await enable();
+      await h.held(thing, (held) => held.granted.has("use"), ctx);
+      const script = (code: string) => [
+        fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),
+        fauxAssistantMessage([fauxText("Done")]),
+      ];
+      const call = (tool = "project", args: object = { query: "continuity" }) =>
+        script(`return await tools.seongju__pi_context__memory__${tool}(${JSON.stringify(args)})`);
+      const run = async (tool: string, args: object) => {
+        h.respond(call(tool, args));
+        assert.equal((await h.ask("Use memory", ctx)).status, "done");
+        return h.results().at(-1)!.text;
+      };
+      const read = async (tool: string, args: object) => {
+        const text = await run(tool, args);
+        assert.ok(text.includes("{"), text);
+        return JSON.parse(text.slice(text.indexOf("{")));
+      };
+      const discover = await read("project", { query: "continuity" });
+      assert.equal(discover.items.length, 2);
+      assert.equal((await read("session", { action: "status" })).selected, null);
+      assert.equal(h.sections().get("project-memory"), undefined);
+      assert.match(await run("search", { query: "wording" }), /Attach a project first/);
+      const attach = { action: "attach", id: row.todo.id };
+      await h.host.root(
+        async (c) => {
+          const view = await c.get(Panel, { session: h.session });
+          assert.equal(await until(view.setting!, () => true, c), thing);
+          const target = { setting: thing, generation: 0 };
+          assert.equal((await until(view.attachment!, () => true, c))!.project, null);
+          const attached = until(view.attachment!, (value) => value.project === row.todo.id, c);
+          const result = await read("session", attach);
+          assert.equal((await attached)!.generation, result.generation);
+          assert.equal(
+            await view.inspect!({ ...target, generation: result.generation }, c),
+            row.todo.title,
+          );
+          await assert.rejects(view.inspect!(target, c));
+        },
+        ctx,
+        { principal },
+      );
+      const selected = await read("session", attach);
+      assert.equal(selected.selected, row.todo.id);
+      assert.equal(selected.revision, updated.todo.revision);
+      assert.deepEqual(await read("session", attach), selected);
+      const injected = h.sections().get("project-memory")!;
+      assert.match(injected, /Use the agreed scope/);
+      assert.match(injected, /Design notes/);
+      assert.doesNotMatch(injected, /"context_document"/);
+      const descriptor = [...injected.matchAll(/```json\n([\s\S]*?)\n```/g)]
+        .map((match) => JSON.parse(match[1]))
+        .find((record) => record.artifact_id === topic.artifact_id);
+      assert.equal(descriptor.read.tool, "seongju__pi_context__memory__document");
+      assert.equal(descriptor.read.input.version, descriptor.version);
+      assert.equal(
+        (await read("document", descriptor.read.input)).body,
+        "Secret topic wording only in a document\n",
+      );
+      assert.doesNotMatch(
+        injected,
+        /Secret topic wording|alternate|roam-fixture.sqlite|"directory"/,
+      );
+      assert.ok(!injected.includes(dir));
+      assert.match(
+        await run("session", { action: "attach", id: "0".repeat(36) }),
+        /Project unavailable/,
+      );
+      assert.equal((await read("session", { action: "status" })).selected, row.todo.id);
+      const first = await read("search", { query: "the", limit: 1 });
+      assert.ok(first.next_cursor);
+      const second = await read("search", { query: "the", cursor: first.next_cursor });
+      assert.ok(second.results.length);
+      assert.match(
+        await run("search", { query: "different", cursor: first.next_cursor }),
+        /restart without cursor/,
+      );
+      const hits = await read("search", { query: "wording" });
+      assert.equal(hits.results[0].artifact_id, topic.artifact_id);
+      const doc = { id: topic.artifact_id };
+      const page = await read("document", { ...doc, limit: 6 });
+      assert.equal(page.body, "Secret");
+      const next = { ...doc, offset: page.next_offset };
+      assert.match(await run("document", next), /page\/version changed/);
+      assert.match(await run("document", { ...next, version: "stale" }), /page\/version changed/);
+      assert.match(
+        (await read("document", { ...next, version: page.version })).body,
+        /^ topic wording/,
+      );
+      assert.match(
+        await run("document", { id: neighbor.documents[0]!.id }),
+        /Document unavailable/,
+      );
+      assert.equal((await read("search", { query: "alternate" })).results.length, 0);
+      const refreshed = await saveArtifact(path, row.todo.id, updated.todo.revision, {
+        id: brief.id,
+        expected_version: updated.documents.find((d) => d.id === brief.id)!.current_version,
+        body: "Updated from the CLI core",
+      });
+      assert.equal((await read("session", { action: "status" })).selected, row.todo.id);
+      assert.match(h.sections().get("project-memory")!, /Updated from the CLI core/);
+      assert.equal(
+        (await read("session", { action: "refresh" })).revision,
+        refreshed.todo.revision,
+      );
+      assert.match(h.sections().get("project-memory")!, /Updated from the CLI core/);
+      const ask = async (text: string) => {
+        h.respond([fauxAssistantMessage([fauxText("ok")])]);
+        assert.equal((await h.ask(text, ctx)).status, "done");
+        return h.sections().get("project-memory");
+      };
+      const section = h.sections().get("project-memory");
+      await h.restart(ctx);
+      // A short history makes compact() succeed without writing a summary.
+      assert.equal(await ask("Padding ".repeat(13000)), section);
+      const { durable } = await h.harness(ctx);
+      const conversation = await durable.root(ctx);
+      h.respond([fauxAssistantMessage([fauxText("fixture summary")])]);
+      const result = await durable.waitForTask(await conversation.compact(undefined, ctx), ctx);
+      const outcome = result.state.outcome;
+      assert.equal(outcome.status, "completed");
+      assert.ok(outcome.result.submissionId);
+      const write = await durable.submission(outcome.result.submissionId, ctx);
+      assert.equal((await write?.wait(ctx))?.status, "done");
+      assert.equal((await conversation.context(ctx)).head?.kind, "pi.compaction");
+      assert.equal(await ask("Continue"), section);
+      const secondary = await durable.createConversation({ ownership: { kind: "ownerless" } }, ctx);
+      h.respond(call());
+      const reply = await secondary.submit(
+        { type: "input", content: "Separate conversation" },
+        ctx,
+      );
+      assert.equal((await reply.wait(ctx)).status, "done");
+      const secondaryMessages = (await secondary.context(ctx)).messages;
+      assert.ok(secondaryMessages.some((message) => message.role === "toolResult"));
+      assert.doesNotMatch(JSON.stringify(secondaryMessages), new RegExp(title));
+      const other = await testHarness(server, { plugins: [root] }, ctx);
+      try {
+        other.respond([fauxAssistantMessage([fauxText("ok")])]);
+        assert.equal((await other.ask("Unrelated session", ctx)).status, "done");
+        assert.equal(other.sections().get("project-memory"), undefined);
+        await privacy(false, other.workspace);
+        await other.held(thing, (held) => held.depth > 0 && held.granted.has("use"), ctx);
+        other.respond(call("session", { action: "status" }));
+        assert.equal((await other.ask("Check independent selection", ctx)).status, "done");
+        assert.match(other.results().at(-1)!.text, /"selected"\s*:\s*null/);
+        other.respond(call("session", { action: "attach", id: neighbor.todo.id }));
+        assert.equal((await other.ask("Different project", ctx)).status, "done");
+        assert.match(other.sections().get("project-memory")!, /Other owner/);
+        assert.equal(await ask("Original session"), section);
+        const device = await server.host.root(
+          async (c) => (await c.get(OneThing, { kind: ThisDevice.name })).thing.value,
+          ctx,
+        );
+        assert.ok(device);
+        const showDevice = (shown: boolean) =>
+          server.host.root(
+            async (c) => {
+              const place = await c.get(Workspace, { workspace: other.workspace });
+              await place.hideThing!({ thing: device, shown }, c);
+            },
+            ctx,
+            { principal },
+          );
+        // Machine access follows the inheriting session, not the parent setting.
+        await showDevice(false);
+        other.respond(call());
+        assert.equal((await other.ask("No inherited machine access", ctx)).status, "done");
+        assert.match(other.results().at(-1)!.text, /requires access to This device/);
+        assert.equal(other.sections().get("project-memory"), undefined);
+        assert.equal(await ask("Sibling still authorized"), section);
+        await showDevice(true);
+        other.respond(call());
+        assert.equal((await other.ask("Machine access restored", ctx)).status, "done");
+        assert.match(other.sections().get("project-memory")!, /Other owner/);
+        // Roam's own switch disables inheritance only in this session.
+        await server.host.root(
+          async (c) => {
+            const place = await c.get(Workspace, { workspace: other.workspace });
+            await place.hideThing!({ thing, shown: false }, c);
+          },
+          ctx,
+          { principal },
+        );
+        other.respond(call());
+        assert.equal((await other.ask("Hidden here", ctx)).status, "done");
+        assert.doesNotMatch(other.results().at(-1)!.text, /Synthetic continuity/);
+        assert.equal(other.sections().get("project-memory"), undefined);
+        assert.equal(await ask("Still enabled here"), section);
+
+        // A session admin may opt in locally without being Pi's owner. A fresh
+        // setting must not silently restore the inherited setting's selection.
+        const admin = await person(
+          server,
+          { name: "Session admin", role: "admin", in: [other.workspace] },
+          ctx,
+        );
+        const local = await enable(other.workspace, { allowLocalReads: true }, admin);
+        await other.held(local.thing, (held) => held.depth === 0 && held.granted.has("use"), ctx);
+        other.respond(call("session", { action: "status" }));
+        assert.equal((await other.ask("Override here", ctx)).status, "done");
+        assert.match(other.results().at(-1)!.text, /"selected"\s*:\s*null/);
+        other.respond(call());
+        assert.equal((await other.ask("Use local setting", ctx)).status, "done");
+        assert.match(other.results().at(-1)!.text, /Synthetic continuity/);
+        await showDevice(false);
+        other.respond(call());
+        assert.equal((await other.ask("No work grant", ctx)).status, "done");
+        assert.match(other.results().at(-1)!.text, /requires access to This device/);
+      } finally {
+        await other.close(ctx);
+      }
+      const guest = await person(server, { name: "Guest" }, ctx);
+      const group = await server.host.root(
+        async (c) => {
+          const here = await c.get(Workspace, { workspace });
+          return here.makeGroup!({ name: "Reviewers" }, c);
+        },
+        ctx,
+        { principal },
+      );
+      const viewer = { kind: "person", person: guest.person } as const;
+      const agentThing = await server.host.root(async (c) => {
+        const session = await c.get(SessionAccess, {
+          session: h.session,
+          callerKey: callerKeyOf(principal),
+        });
+        return session.answer.value!.agentThing;
+      }, ctx);
+      for (const target of [
+        { party: viewer, thing: agentThing },
+        { party: viewer },
+        { party: { kind: "group" as const, group } },
+      ]) {
+        await server.host.root(
+          async (c) => {
+            const here = await c.get(Workspace, { workspace });
+            await here.setRole!({ role: "viewer", ...target }, c);
+          },
+          ctx,
+          { principal },
+        );
+        assert.equal((await read("project", { query: "continuity" })).items.length, 2);
+        assert.equal(h.sections().get("project-memory"), section);
+        await server.host.root(
+          async (c) => {
+            const here = await c.get(Workspace, { workspace });
+            await here.unsetRole!(target, c);
+          },
+          ctx,
+          { principal },
+        );
+        assert.equal(await ask("Viewer removed"), section);
+      }
+      await privacy(false);
+      assert.equal(await ask("Shared"), section);
+      await privacy(true);
+      assert.equal(await ask("Private again"), section);
+      await privacy(false);
+      // Read paths, including repeated renders, must leave the project revision untouched.
+      assert.equal(
+        (await read("session", { action: "refresh" })).revision,
+        refreshed.todo.revision,
+      );
+      // Overlap two different changes. A serialized pair must get distinct generations;
+      // a stale write must be refused instead of silently overwriting the winner.
+      h.respond(
+        script(`
+        const change=tools.seongju__pi_context__memory__session;
+        const results=await Promise.allSettled([change({action:"detach"}),change({action:"attach",id:"${neighbor.todo.id}"})]);
+        return {writes:results.map(r=>r.status==="fulfilled"?r.value:{error:String(r.reason)})};
+      `),
+      );
+      assert.equal((await h.ask("Concurrent switch", ctx)).status, "done");
+      const race = h.results().at(-1)!.text;
+      const { writes } = JSON.parse(race.slice(race.indexOf("{")));
+      const committed = new Map<number, string | null>();
+      for (const write of writes) {
+        if (write.error) assert.match(write.error, /Selection changed/);
+        else {
+          assert.ok(!committed.has(write.generation));
+          committed.set(write.generation, write.selected);
+        }
+      }
+      assert.ok(committed.size > 0);
+      const final = await read("session", { action: "status" });
+      assert.equal(final.generation, selected.generation + committed.size);
+      assert.equal(final.selected, committed.get(final.generation));
+      await read("session", attach);
+      const detached = await read("session", { action: "detach" });
+      assert.equal(detached.selected, null);
+      assert.equal(h.sections().get("project-memory"), undefined);
+      assert.match(await run("document", doc), /Attach a project first/);
+      await read("session", attach);
+      rmSync(path);
+      assert.match(await run("session", { action: "refresh" }), /Project unavailable/);
+      assert.match(h.sections().get("project-memory")!, /unavailable/);
+      assert.equal(existsSync(path), false);
+      const invalid = new DatabaseSync(path);
+      invalid.exec("PRAGMA user_version=99");
+      invalid.close();
+      assert.match(await run("project", { query: "continuity" }), /Cannot search projects/);
+      await server.host.root(
+        async (c) => {
+          const here = await c.get(Workspace, { workspace });
+          await here.setRole!({ party: { kind: "agent", session: h.session }, role: "viewer" }, c);
+        },
+        ctx,
+        { principal },
+      );
+
+      assert.equal(await ask("Revoked"), undefined);
+    } finally {
+      try {
+        await h.close(ctx);
+      } finally {
+        await server.close(ctx);
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

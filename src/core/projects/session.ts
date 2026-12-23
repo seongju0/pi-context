@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite";
 import type { Located } from "./storage.ts";
 import { readRows, withRead } from "../shared/database.ts";
 import { documentBytes, documentDescriptor } from "./documents.ts";
@@ -47,90 +48,89 @@ export function projectReadView(
   };
 }
 function assembleOrientation(root: string, id: string) {
-  return withRead(root, (db, root) => {
-    const rows = readRows(db, root);
-    const item = rows.find((row) => row.todo.id === id);
-    if (!item) throw new Error("Project not found");
-    const inlineBrief = (source: Located) => {
-      const document = source.documents.find((doc) => doc.role === "brief")!;
-      return {
-        ...documentDescriptor(document),
-        body: documentBytes(db, source.todo.id, document.id, document.current_version).toString(
-          "utf8",
-        ),
-      };
-    };
-    const dependencyItems = prerequisites(rows, item);
-    const watch = new Map([[item.todo.id, item.todo.revision]]);
-    const grounding: Array<{
-      reference_id: string;
-      reason: string;
-      origin?: { type: string; [key: string]: unknown };
-      source_owner_id: string;
-      source_revision: number;
-      context: ReturnType<typeof compact>;
-      brief: ReturnType<typeof inlineBrief>;
-    }> = [];
-    const document_index: Array<
-      ReturnType<typeof documentDescriptor> & {
-        reference_id?: string;
-        reason?: string;
-        origin?: { type: string; [key: string]: unknown };
-      }
-    > = [];
-    for (const ref of item.todo.context_refs) {
-      const source = rows.find(
-        (row) =>
-          row.todo.id === (ref.kind === "artifact" ? ref.source_owner_id : ref.source_project_id),
-      )!;
-      watch.set(source.todo.id, source.todo.revision);
-      if (ref.kind === "project-grounding")
-        grounding.push({
-          reference_id: ref.id,
-          reason: ref.reason,
-          ...(ref.origin ? { origin: ref.origin } : {}),
-          source_owner_id: source.todo.id,
-          source_revision: source.todo.revision,
-          context: compact(source.todo),
-          brief: inlineBrief(source),
-        });
-      else {
-        const document = source.documents.find((doc) => doc.id === ref.artifact_id)!;
-        if (
-          document.role !== "topic" ||
-          !artifactProvenance(source.todo, document).in_active_context
-        )
-          continue;
-        document_index.push({
-          ...documentDescriptor(document),
-          reference_id: ref.id,
-          reason: ref.reason,
-          ...(ref.origin ? { origin: ref.origin } : {}),
-        });
-      }
-    }
-    for (const document of item.documents)
-      if (document.role === "archive") document_index.push(documentDescriptor(document));
-    dependencyItems.forEach((row) => watch.set(row.todo.id, row.todo.revision));
+  return withRead(root, (db, root) => orientationInRead(db, root, id));
+}
+
+export function orientationInRead(db: DatabaseSync, root: string, id: string) {
+  const rows = readRows(db, root);
+  const item = rows.find((row) => row.todo.id === id);
+  if (!item) throw new Error("Project not found");
+  const inlineBrief = (source: Located) => {
+    const document = source.documents.find((doc) => doc.role === "brief")!;
     return {
-      context_model: 3 as const,
-      selected: item.todo.id,
-      project: {
-        directory: item.directory,
-        context: compact(item.todo),
-        dependency: dependencyView(rows, item),
-      },
-      brief: inlineBrief(item),
-      document_index,
-      grounding,
-      prerequisites: dependencyItems.map((row) => ({
-        ...summary(row),
-        dependency: dependencyView(rows, row),
-      })),
-      links: projectLinks(db, item.todo.id),
-      watch: [...watch].map(([id, revision]) => ({ id, revision })),
+      ...documentDescriptor(document),
+      body: documentBytes(db, source.todo.id, document.id, document.current_version).toString(
+        "utf8",
+      ),
     };
-  });
+  };
+  const dependencyItems = prerequisites(rows, item);
+  const watch = new Map([[item.todo.id, item.todo.revision]]);
+  const grounding: Array<{
+    reference_id: string;
+    reason: string;
+    origin?: { type: string; [key: string]: unknown };
+    source_owner_id: string;
+    source_revision: number;
+    context: ReturnType<typeof compact>;
+    brief: ReturnType<typeof inlineBrief>;
+  }> = [];
+  const document_index: Array<
+    ReturnType<typeof documentDescriptor> & {
+      reference_id?: string;
+      reason?: string;
+      origin?: { type: string; [key: string]: unknown };
+    }
+  > = [];
+  for (const ref of item.todo.context_refs) {
+    const source = rows.find(
+      (row) =>
+        row.todo.id === (ref.kind === "artifact" ? ref.source_owner_id : ref.source_project_id),
+    )!;
+    watch.set(source.todo.id, source.todo.revision);
+    if (ref.kind === "project-grounding")
+      grounding.push({
+        reference_id: ref.id,
+        reason: ref.reason,
+        ...(ref.origin ? { origin: ref.origin } : {}),
+        source_owner_id: source.todo.id,
+        source_revision: source.todo.revision,
+        context: compact(source.todo),
+        brief: inlineBrief(source),
+      });
+    else {
+      const document = source.documents.find((doc) => doc.id === ref.artifact_id)!;
+      if (document.role !== "topic" || !artifactProvenance(source.todo, document).in_active_context)
+        continue;
+      document_index.push({
+        ...documentDescriptor(document),
+        reference_id: ref.id,
+        reason: ref.reason,
+        ...(ref.origin ? { origin: ref.origin } : {}),
+      });
+    }
+  }
+  for (const document of item.documents)
+    if (document.role === "archive") document_index.push(documentDescriptor(document));
+  dependencyItems.forEach((row) => watch.set(row.todo.id, row.todo.revision));
+  return {
+    context_model: 3 as const,
+    selected: item.todo.id,
+    project: {
+      directory: item.directory,
+      context: compact(item.todo),
+      dependency: dependencyView(rows, item),
+    },
+    brief: inlineBrief(item),
+    document_index,
+    grounding,
+    prerequisites: dependencyItems.map((row) => ({
+      ...summary(row),
+      dependency: dependencyView(rows, row),
+    })),
+    links: projectLinks(db, item.todo.id),
+    watch: [...watch].map(([id, revision]) => ({ id, revision })),
+  };
 }
 /** Only selected and direct-grounding Brief bodies are loaded, never topic/archive bodies. */
 export async function orientationBundle(root: string, id: string) {

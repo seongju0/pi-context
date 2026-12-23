@@ -17,23 +17,33 @@
     "./core": "./src/core/index.ts",
     "./pi": "./src/pi/index.ts",
     "./pi/delegation": "./src/pi/delegation.ts",
-    "./pi/reader": "./src/pi/reader.ts"
+    "./pi/reader": "./src/pi/reader.ts",
+    "./contract.ts": "./contract.ts"
   },
   "scripts": {
     "test": "node tests/run.mjs",
     "test:core": "node tests/run.mjs --core",
     "test:pi": "node tests/run.mjs --pi",
     "test:usage": "node tests/run.mjs --usage",
-    "lint": "oxlint src tests",
-    "format": "oxfmt src skills tests",
-    "format:check": "oxfmt --check src skills tests",
+    "lint": "oxlint src tests plugin.ts contract.ts server.ts worker.ts web.tsx",
+    "format": "oxfmt src skills tests plugin.ts contract.ts server.ts worker.ts web.tsx plugin.json tsconfig.roam.json",
+    "format:check": "oxfmt --check src skills tests plugin.ts contract.ts server.ts worker.ts web.tsx plugin.json tsconfig.roam.json",
     "typecheck": "tsc --noEmit",
-    "check": "npm run lint && npm run format:check && npm run typecheck && npm test"
+    "check": "npm run lint && npm run format:check && npm run typecheck && npm test",
+    "check:roam": "tsc -p tsconfig.roam.json && pi-roam plugin check . && node --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=60000 \"tests/roam/*.test.ts\""
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "oxfmt": "^0.80.0",
     "oxlint": "^1.95.0",
     "typescript": "^7.0.2"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-roam": "^1.10.0"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-roam": {
+      "optional": true
+    }
   }
 }

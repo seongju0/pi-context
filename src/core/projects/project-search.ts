@@ -4,9 +4,11 @@
  */
 import { createHash } from "node:crypto";
 import { excerpt } from "../shared/retrieval.ts";
-import { readArtifact } from "./artifacts.ts";
+import type { DatabaseSync } from "node:sqlite";
+import { documentBytes } from "./documents.ts";
+import { readRows, withRead } from "../shared/database.ts";
 import { recordTexts, recordTarget, artifactProvenance, type Provenance } from "./records.ts";
-import { list, locate, type Located } from "./storage.ts";
+import { locate, type Located } from "./storage.ts";
 
 export type ProjectSearchInput = {
   query: string;
@@ -57,12 +59,7 @@ function decodeCursor(value: string): Cursor {
   }
 }
 
-/** Project-memory search; the exported knowledge name is retained for compatibility. */
-export async function searchKnowledge(
-  root: string,
-  input: ProjectSearchInput,
-  signal?: AbortSignal,
-) {
+function searchOptions(input: ProjectSearchInput, signal?: AbortSignal) {
   const query = input.query.trim().toLowerCase();
   if (!query) throw new Error("query must contain non-whitespace text");
   const limit = input.limit ?? 10;
@@ -71,13 +68,49 @@ export async function searchKnowledge(
   const view = input.view ?? "active";
   if (view !== "active" && view !== "full") throw new Error("Invalid view");
   signal?.throwIfAborted();
+  return { query, limit, view };
+}
+
+/** Project-memory search; the exported knowledge name is retained for compatibility. */
+export async function searchKnowledge(
+  root: string,
+  input: ProjectSearchInput,
+  signal?: AbortSignal,
+) {
+  const options = searchOptions(input, signal);
   const owner = input.selector ? await locate(root, input.selector) : undefined;
+  return withRead(root, (db, root) =>
+    searchPage(db, root, options, owner?.todo.id, input.cursor, signal),
+  );
+}
+
+/** Exact owner ID only. All passages and versions come from the same read transaction. */
+export function searchInRead(
+  db: DatabaseSync,
+  root: string,
+  input: ProjectSearchInput,
+  signal?: AbortSignal,
+) {
+  return searchPage(db, root, searchOptions(input, signal), input.selector, input.cursor, signal);
+}
+
+function searchPage(
+  db: DatabaseSync,
+  root: string,
+  { query, limit, view }: ReturnType<typeof searchOptions>,
+  selector?: string,
+  after?: string,
+  signal?: AbortSignal,
+) {
+  const rows = readRows(db, root);
+  const owner = rows.find((row) => row.todo.id === selector);
+  if (selector !== undefined && !owner) throw new Error("Project not found");
   const scope = owner?.todo.id ?? null;
   const queryKey = createHash("sha256").update(query).digest("hex");
-  const cursor = input.cursor ? decodeCursor(input.cursor) : undefined;
+  const cursor = after ? decodeCursor(after) : undefined;
   if (cursor && (cursor.query !== queryKey || cursor.scope !== scope || cursor.view !== view))
     throw new Error("Cursor query, scope or view changed; restart search");
-  const matches = await collectKnowledgeMatches(root, { query, view, owner }, signal);
+  const matches = collectInRead(db, rows, { query, view, owner }, signal);
   const cursorIndex = cursor ? matches.findIndex((match) => match.key === cursor.after) : -1;
   if (cursor && cursorIndex < 0) throw new Error("Knowledge cursor source changed; restart search");
   const start = cursorIndex + 1;
@@ -111,9 +144,17 @@ export async function collectKnowledgeMatches(
   input: { query: string; view: "active" | "full"; owner?: Located },
   signal?: AbortSignal,
 ) {
+  return withRead(root, (db, root) => collectInRead(db, readRows(db, root), input, signal));
+}
+function collectInRead(
+  db: DatabaseSync,
+  allRows: Located[],
+  input: { query: string; view: "active" | "full"; owner?: Located },
+  signal?: AbortSignal,
+) {
   const { query, view, owner } = input;
   const scope = owner?.todo.id ?? null;
-  const allRows = await list(root);
+
   const grounding = new Set(
     owner?.todo.context_refs
       .filter((ref) => ref.kind === "project-grounding")
@@ -130,12 +171,12 @@ export async function collectKnowledgeMatches(
   const matches: Match[] = [];
   for (const row of rows) {
     signal?.throwIfAborted();
-    await collect(row);
+    collect(row);
   }
   matches.sort((a, b) => Number(a.historical) - Number(b.historical) || a.key.localeCompare(b.key));
   return matches;
 
-  async function collect(row: Located) {
+  function collect(row: Located) {
     const todo = row.todo;
     function add(
       key: string,
@@ -200,7 +241,9 @@ export async function collectKnowledgeMatches(
       const provenance = artifactProvenance(todo, artifact);
       if (view === "active" && !provenance.in_active_context) continue;
       signal?.throwIfAborted();
-      const body = await readArtifact(root, row, artifact.id, artifact.current_version);
+      const body = documentBytes(db, todo.id, artifact.id, artifact.current_version).toString(
+        "utf8",
+      );
       signal?.throwIfAborted();
       const bodyMatch = body.toLowerCase().indexOf(query);
       add(

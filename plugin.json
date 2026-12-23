@@ -1,0 +1,8 @@
+{
+  "name": "seongju.pi-context",
+  "version": "0.1.0",
+  "title": "pi-context",
+  "description": "Read local pi-context projects in sessions where Project memory is enabled.",
+  "requires": ["pi.sessions"],
+  "default": "on"
+}
