@@ -1,9 +1,9 @@
 import { useState, useEffect } from "react";
 import type { Static, SessionId } from "@earendil-works/pi-roam/v1";
-import { type Access, useHeld, useAction } from "@earendil-works/pi-roam/v1/web";
+import { type Access, useHeld, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
 import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
-import { Panel, type PanelState } from "./contract.ts";
+import { messages, Panel, type PanelState } from "./contract.ts";
 
 export function Indicator({ where }: ComposerButtonProps) {
   if (!where.session || !where.conversation) return null;
@@ -52,6 +52,7 @@ function ProjectLabel({
   api: Access<typeof Panel, "configure">;
   state: Static<typeof PanelState>;
 }) {
+  const { t } = useMessages(messages);
   const { setting, generation, project } = state;
   const [title, setTitle] = useState<string>();
   const { overlap } = useAction(api);
@@ -65,24 +66,22 @@ function ProjectLabel({
       current = false;
     };
   }, [api, overlap, setting, generation, project]);
-  const label = project ? title || project.slice(0, 8) : "None attached";
+  const label = project ? title || project.slice(0, 8) : t("noneAttached");
   return (
     <div
       role="status"
       title={label}
       style={{
-        width: "100%",
+        flex: "1 1 auto",
         minWidth: 0,
-        marginBlockStart: "calc(-1 * var(--semantic-dimension-space-gap-small, 4px))",
         font: "var(--semantic-typography-ui-secondary, inherit)",
         color: "var(--semantic-color-text-secondary, inherit)",
-        textAlign: "start",
         whiteSpace: "nowrap",
         overflow: "hidden",
         textOverflow: "ellipsis",
       }}
     >
-      Context: {label}
+      {t("contextLabel")} <bdi>{label}</bdi>
     </div>
   );
 }

@@ -16,7 +16,7 @@ Roam decides access. The setting uses Roam's agent grants and the machine permis
 
 ## Composer indicator
 
-The main conversation shows a read-only **Context: Project title** line below the model and usage controls for people with Roam’s **Configure** permission. Ask the agent to attach, switch or detach a project. The line follows the session’s selection.
+With Roam’s **Configure** permission, the main conversation’s composer shows a read-only **Context:** label between **+** and **Send**. It shows the project title or **None attached**. Hover to read a truncated title. Ask the agent to attach, switch or detach a project.
 
 ## Tools
 

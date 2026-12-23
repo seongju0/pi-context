@@ -29,6 +29,8 @@ export const messages = memory.messages({
     consent: "Allow agents to read and maintain all local pi-context projects",
     note: "Sessions here and below that inherit this setting can read and edit Briefs and topics in any local project. Changes are shared with Pi CLI. Each session selects its own project. Anyone who can read a session may see its results. Detaching does not revoke access.",
     missing: "Confirm read and maintenance access to continue.",
+    contextLabel: "Context:",
+    noneAttached: "None attached",
   },
   de: {
     title: "Projektgedächtnis",
@@ -40,6 +42,8 @@ export const messages = memory.messages({
     consent: "Agenten erlauben, alle lokalen pi-context-Projekte zu lesen und zu pflegen",
     note: "Sitzungen hier und darunter, die diese Einstellung erben, können Übersichten und Themen aller lokalen Projekte lesen und bearbeiten. Änderungen gelten auch für Pi CLI. Wer die Sitzung lesen kann, sieht auch die Ergebnisse. Trennen entzieht den Zugriff nicht.",
     missing: "Lesen und Pflegen bestätigen, um fortzufahren.",
+    contextLabel: "Kontext:",
+    noneAttached: "Kein Projekt verknüpft",
   },
 });
 const id = str({ min: 36, max: 36 });

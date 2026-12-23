@@ -72,7 +72,7 @@ function MemorySettings({ held, readOnly }: ThingSettingsProps<typeof Memory>) {
 }
 export default defineFacet((_host, self) => {
   composerPart(self, {
-    slot: "below",
+    slot: "controls",
     part: "seongju.pi-context.indicator",
     component: Indicator,
   });
