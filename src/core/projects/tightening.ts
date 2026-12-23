@@ -1,4 +1,4 @@
-import { mutate } from "./storage.ts";
+import { type MutationMode, mutate } from "./storage.ts";
 import { rejectRetiredProject4Changes, validate, type ContextPolicy, requireId } from "./state.ts";
 export type TighteningInput = {
   reason: string;
@@ -12,6 +12,7 @@ export async function tighten(
   revision: number,
   input: TighteningInput,
   signal?: AbortSignal,
+  mode?: MutationMode,
 ) {
   rejectRetiredProject4Changes(input);
   if (
@@ -72,5 +73,7 @@ export async function tighten(
       return validate(todo);
     },
     signal,
+    false,
+    mode,
   );
 }

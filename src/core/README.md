@@ -8,7 +8,7 @@ From the repository root with Node.js 26+, run `npm ci` and set `export CONTEXT_
 
 ## Storage configuration
 
-Default: `~/.local/share/context/context.sqlite`. `CONTEXT_STORE_PATH` accepts a directory or explicit `.sqlite` / `.db` path. Ordinary `withRead` can initialize a missing store. `withExistingRead` requires an existing supported store and initializes no domain data; SQLite may manage WAL/SHM sidecars. Never use the default store for synthetic checks.
+Default: `~/.local/share/context/context.sqlite`. `CONTEXT_STORE_PATH` accepts a directory or explicit `.sqlite` / `.db` path. Ordinary `withRead` can initialize a missing store. `withExistingRead` and `withExistingWrite` require an existing supported store and never initialize one; SQLite may manage WAL/SHM sidecars. Never use the default store for synthetic checks.
 
 ## One information owner
 

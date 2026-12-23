@@ -39,6 +39,7 @@ import {
   validateReferences,
   withRead,
   withWrite,
+  withExistingWrite,
 } from "../shared/database.ts";
 
 /** directory is a deprecated legacy locator, not a physical document directory. */
@@ -129,6 +130,7 @@ function saveUpdate(db: DatabaseSync, rows: Located[], item: Located) {
   updateOwner(db, item);
   return effects(rows, item);
 }
+export type MutationMode = "ordinary" | "existing-exact";
 export type MutationContext = {
   rows: Located[];
   readArtifact: (documentId: string, version: string) => Buffer;
@@ -148,12 +150,16 @@ export async function mutate(
   transform: (todo: Todo, item: Located, context: MutationContext) => Todo,
   signal?: AbortSignal,
   activity = false,
+  mode: MutationMode = "ordinary",
 ) {
-  return withWrite(
+  const write = mode === "existing-exact" ? withExistingWrite : withWrite;
+  return write(
     root,
     (db, root) => {
       const rows = readRows(db, root);
-      const item = select(rows, id);
+      const item =
+        mode === "existing-exact" ? rows.find((row) => row.todo.id === id) : select(rows, id);
+      if (!item) throw new Error("Project not found");
       if (item.todo.revision !== revision)
         throw new Error(
           `Stale revision: expected ${revision}, current ${item.todo.revision}. Read again before retrying.`,

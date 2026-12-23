@@ -71,7 +71,7 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
       const parent = await server.host.root(async (c) => (await c.get(Things, {})).pi({}, c), ctx);
       const enable = (
         workspace = parent,
-        input: object = { allowLocalReads: true },
+        input: object = { allowMaintenance: true },
         maker = principal,
       ) =>
         server.host.root(
@@ -83,7 +83,8 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
           { principal: maker },
         );
       await assert.rejects(enable(parent, {}));
-      await assert.rejects(enable(parent, { allowLocalReads: false }));
+      await assert.rejects(enable(parent, { allowLocalReads: true }));
+      await assert.rejects(enable(parent, { allowMaintenance: false }));
       const { thing } = await enable();
       await h.held(thing, (held) => held.granted.has("use"), ctx);
       const script = (code: string) => [
@@ -281,7 +282,7 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
           { name: "Session admin", role: "admin", in: [other.workspace] },
           ctx,
         );
-        const local = await enable(other.workspace, { allowLocalReads: true }, admin);
+        const local = await enable(other.workspace, { allowMaintenance: true }, admin);
         await other.held(local.thing, (held) => held.depth === 0 && held.granted.has("use"), ctx);
         other.respond(call("session", { action: "status" }));
         assert.equal((await other.ask("Override here", ctx)).status, "done");
@@ -348,8 +349,8 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
         (await read("session", { action: "refresh" })).revision,
         refreshed.todo.revision,
       );
-      // Overlap two different changes. A serialized pair must get distinct generations;
-      // a stale write must be refused instead of silently overwriting the winner.
+      // Overlap two changes. A busy call must not silently overwrite the selection
+      // that won; if both run in sequence, both must advance the generation.
       h.respond(
         script(`
         const change=tools.seongju__pi_context__memory__session;
@@ -362,7 +363,7 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
       const { writes } = JSON.parse(race.slice(race.indexOf("{")));
       const committed = new Map<number, string | null>();
       for (const write of writes) {
-        if (write.error) assert.match(write.error, /Selection changed/);
+        if (write.error) assert.match(write.error, /Project memory is busy/);
         else {
           assert.ok(!committed.has(write.generation));
           committed.set(write.generation, write.selected);

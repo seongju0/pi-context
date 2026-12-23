@@ -251,14 +251,22 @@ try {
   );
   assert.equal(JSON.parse(archived.body).version, 4);
   const childLocated = rows.find((row) => row.todo.id === f.child.id);
-  await assert.rejects(
-    artifacts.saveArtifact(f.root, f.child.id, childLocated.todo.revision, {
-      id: archive.artifact_id,
-      expected_version: archive.version,
-      title: "Rewrite archive",
-    }),
-    /read-only/,
-  );
+  for (const mode of ["ordinary", "existing-exact"])
+    await assert.rejects(
+      artifacts.saveArtifact(
+        f.root,
+        f.child.id,
+        childLocated.todo.revision,
+        {
+          id: archive.artifact_id,
+          expected_version: archive.version,
+          title: "Rewrite archive",
+        },
+        undefined,
+        mode,
+      ),
+      /read-only/,
+    );
   await assert.rejects(
     tighten(f.root, f.child.id, childLocated.todo.revision, {
       reason: "Hide archive",

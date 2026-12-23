@@ -22,16 +22,24 @@ export const messages = memory.messages({
   en: {
     title: "Project memory",
     use: "Read project memory",
-    consent: "Allow access to all local pi-context projects",
-    note: "Sessions here and below that inherit this setting can search and attach any local project. Each session selects its own project. Anyone who can read a session may see its results. Detaching does not revoke access.",
-    missing: "Confirm read access to continue.",
+    maintenance: "Read and maintain project memory",
+    upgrade: "Confirm project memory maintenance",
+    enabled: "Project memory maintenance is enabled.",
+    legacy: "Read-only until an admin confirms maintenance where this setting was added.",
+    consent: "Allow agents to read and maintain all local pi-context projects",
+    note: "Sessions here and below that inherit this setting can read and edit Briefs and topics in any local project. Changes are shared with Pi CLI. Each session selects its own project. Anyone who can read a session may see its results. Detaching does not revoke access.",
+    missing: "Confirm read and maintenance access to continue.",
   },
   de: {
     title: "Projektgedächtnis",
     use: "Projektspeicher lesen",
-    consent: "Lesezugriff auf alle lokalen pi-context-Projekte erlauben",
-    note: "Sitzungen hier und darunter, die diese Einstellung erben, können alle lokalen Projekte durchsuchen und jeweils eines auswählen. Wer die Sitzung lesen kann, sieht auch die Ergebnisse. Trennen entzieht den Zugriff nicht.",
-    missing: "Lesezugriff bestätigen, um fortzufahren.",
+    maintenance: "Projektspeicher lesen und pflegen",
+    upgrade: "Pflege des Projektspeichers bestätigen",
+    enabled: "Pflege des Projektspeichers ist aktiviert.",
+    legacy: "Nur Lesezugriff, bis ein Administrator die Pflege am ursprünglichen Ort bestätigt.",
+    consent: "Agenten erlauben, alle lokalen pi-context-Projekte zu lesen und zu pflegen",
+    note: "Sitzungen hier und darunter, die diese Einstellung erben, können Übersichten und Themen aller lokalen Projekte lesen und bearbeiten. Änderungen gelten auch für Pi CLI. Wer die Sitzung lesen kann, sieht auch die Ergebnisse. Trennen entzieht den Zugriff nicht.",
+    missing: "Lesen und Pflegen bestätigen, um fortzufahren.",
   },
 });
 const id = str({ min: 36, max: 36 });
@@ -49,7 +57,7 @@ export const Status = obj({
   generation: int(),
   revision: opt(int()),
 });
-export const Document = obj({
+export const Characters = obj({
   id,
   version: opt(str({ min: 1, max: 256 })),
   offset: opt(int({ min: 0 })),
@@ -96,7 +104,7 @@ export const Panel = memory.remote("panel", {
   },
   ticks: { configure: { gives: ["setting", "attachment", "inspect"] } },
 });
-export const Memory = memory.thing("memory", {
+export const MemoryV1 = memory.thing("memory", {
   version: 1,
   override: true,
   make: { atLeast: admin, for: "people" },
@@ -105,7 +113,7 @@ export const Memory = memory.thing("memory", {
   methods: {
     project: method(Project, Projects),
     revision: method(obj({ project: id }), Summary),
-    document: method(obj({ project: id, input: Document }), Page),
+    document: method(obj({ project: id, input: Characters }), Page),
     search: method(obj({ project: id, input: Search }), Matches),
     prompt: method(obj({ project: id }), str()),
   },
@@ -118,3 +126,83 @@ export const Memory = memory.thing("memory", {
     },
   },
 });
+
+const line = int({ min: 1 });
+export const Lines = obj({
+  id,
+  version: str({ min: 1, max: 256 }),
+  start_line: line,
+  end_line: line,
+});
+export const LinePage = obj({
+  id,
+  artifact_id: id,
+  version: str(),
+  role: str(),
+  format: str(),
+  read_only: bool(),
+  body: str(),
+  start_line: line,
+  end_line: line,
+  next_line: union([line, nul()]),
+  total_lines: line,
+});
+const target = { project: id, revision: int({ min: 1 }) };
+export const Maintenance = union([
+  obj({
+    ...target,
+    action: lit("save"),
+    artifact_id: opt(id),
+    expected_version: opt(str()),
+    title: opt(str()),
+    kind: opt(oneOf("design", "research")),
+    description: opt(str()),
+    lifecycle: opt(oneOf("current", "reference", "superseded")),
+    required: opt(bool()),
+    body: opt(str({ max: 100000 })),
+    body_edits: opt(arr(obj({ start: str(), end: opt(str()), new_text: str({ max: 100000 }) }))),
+  }),
+  obj({
+    ...target,
+    action: lit("set_context_state"),
+    reason: str(),
+    hide: opt(arr(id)),
+    restore: opt(arr(id)),
+    retire: opt(arr(id)),
+  }),
+]);
+export const Receipt = obj({
+  saved: bool(),
+  revision: int(),
+  artifact_id: opt(id),
+  version: opt(str()),
+  status: opt(str()),
+  context_refreshed: opt(bool()),
+});
+const Consent = obj({ allowMaintenance: lit(true) });
+export const Memory = MemoryV1.evolve(
+  (e) =>
+    e
+      .addState("approved", bool())
+      .addMethod("confirm", Consent, nul())
+      .addMethod("lines", obj({ project: id, input: Lines }), LinePage)
+      .addMethod("maintain", Maintenance, Receipt)
+      .changeTick("use", {
+        label: messages.message("maintenance"),
+        gives: [
+          "project",
+          "revision",
+          "document",
+          "search",
+          "prompt",
+          "approved",
+          "lines",
+          "maintain",
+        ],
+      })
+      .addTick("upgrade", { label: messages.message("upgrade"), gives: ["approved", "confirm"] }),
+  { input: Consent, for: { upgrade: "people" }, atLeast: { upgrade: admin } },
+);
+
+export const Document = union([Characters, Lines]);
+export const DocumentResult = union([Page, LinePage]);

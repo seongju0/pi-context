@@ -3,6 +3,7 @@
  * Compatibility invariant: `application = "pi-todo"`, `context_model = "5"`, `user_version = 4`,
  * and exact DDL strings are validated on every open — never rename or alter without a migration.
  */
+import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import {
   existsSync,
@@ -208,6 +209,22 @@ export function withExistingRead<T>(
   operation: (db: DatabaseSync, root: string, file: string) => T,
   signal?: AbortSignal,
 ): T {
+  return existingTransaction(target, false, operation, signal);
+}
+/** Like withWrite, but never create or initialize the configured store. */
+export function withExistingWrite<T>(
+  target: string,
+  operation: (db: DatabaseSync, root: string) => T,
+  signal?: AbortSignal,
+): T {
+  return existingTransaction(target, true, operation, signal);
+}
+function existingTransaction<T>(
+  target: string,
+  write: boolean,
+  operation: (db: DatabaseSync, root: string, file: string) => T,
+  signal?: AbortSignal,
+): T {
   let db: DatabaseSync | undefined;
   try {
     signal?.throwIfAborted();
@@ -219,8 +236,12 @@ export function withExistingRead<T>(
     const info = lstatSync(file);
     if (!info.isFile() || info.isSymbolicLink())
       throw new Error(`Unsafe project database: ${file}`);
-    db = new DatabaseSync(file, { readOnly: true, timeout: 1000 });
-    db.exec("BEGIN");
+    // mode=rw also refuses creation if the file disappears after lstat.
+    db = write
+      ? new DatabaseSync(`${pathToFileURL(file).href}?mode=rw`, { timeout: 0 })
+      : new DatabaseSync(file, { readOnly: true, timeout: 1000 });
+    if (write) db.exec("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL");
+    db.exec(write ? "BEGIN IMMEDIATE" : "BEGIN");
     try {
       validateDatabase(db);
       const result = synchronous(operation(db, root, file));

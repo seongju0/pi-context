@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { createHash, randomUUID } from "node:crypto";
-import { mutate, type Located } from "./storage.ts";
-import { requireId } from "./state.ts";
+import { type MutationMode, mutate, type Located } from "./storage.ts";
+import { requireId, type Todo } from "./state.ts";
 import { withRead, decodeOwner } from "../shared/database.ts";
 import { documentBytes, type ProjectDocument } from "./documents.ts";
 import { PAGE_CHARS, textPage } from "../shared/retrieval.ts";
@@ -125,14 +125,36 @@ export async function readArtifactLines(
   root: string,
   item: Located,
   artifactId: string,
-  input: {
-    start_line?: number;
-    end_line?: number;
-    expected_version?: string;
-    offset?: number;
-    limit?: number;
-    body_edits?: ArtifactEdit[];
-  },
+  input: LineInput,
+) {
+  return artifactLines(item.todo.id, artifactId, input, (version) =>
+    currentSource(root, item.todo.id, artifactId, version),
+  );
+}
+export function artifactLinesInRead(
+  db: DatabaseSync,
+  root: string,
+  owner: string,
+  artifactId: string,
+  input: LineInput,
+) {
+  return artifactLines(owner, artifactId, input, (version) =>
+    sourceInRead(db, root, owner, artifactId, version),
+  );
+}
+type LineInput = {
+  start_line?: number;
+  end_line?: number;
+  expected_version?: string;
+  offset?: number;
+  limit?: number;
+  body_edits?: ArtifactEdit[];
+};
+function artifactLines(
+  owner: string,
+  artifactId: string,
+  input: LineInput,
+  load: (version: string) => ReturnType<typeof sourceInRead>,
 ) {
   const { start_line: start, end_line: end, expected_version: version } = input;
   if (
@@ -152,7 +174,7 @@ export async function readArtifactLines(
     throw new Error(
       "Every line read requires expected_version. Use the document descriptor’s read target with start_line and end_line.",
     );
-  const { document: artifact, bytes } = currentSource(root, item.todo.id, artifactId, version);
+  const { document: artifact, bytes } = load(version);
   const { lines } = sourceLines(bytes);
   if (start > lines.length) throw new Error("start_line is past the end");
   const stop = Math.min(end, lines.length);
@@ -172,7 +194,7 @@ export async function readArtifactLines(
     last = n;
   }
   return {
-    id: item.todo.id,
+    id: owner,
     artifact_id: artifactId,
     version: artifact.current_version,
     role: artifact.role,
@@ -192,6 +214,7 @@ export async function saveArtifact(
   revision: number,
   input: ArtifactInput,
   signal?: AbortSignal,
+  mode?: MutationMode,
 ) {
   if (
     Object.keys(input).some(
@@ -216,11 +239,13 @@ export async function saveArtifact(
     throw new Error("body and body_edits cannot be combined");
   if (input.body_edits !== undefined) validateEdits(input);
   let artifact_id: string = "";
+  let before_status: Todo["status"] | undefined;
   const updated = await mutate(
     root,
     id,
     revision,
     (todo, item, context) => {
+      before_status = todo.status;
       const existing = item.documents.find((row) => row.id === input.id);
       if (input.id && !existing) throw new Error("Artifact ID not found; omit id to create");
       if (existing?.role === "archive")
@@ -315,8 +340,9 @@ export async function saveArtifact(
     },
     signal,
     true,
+    mode,
   );
-  return { ...updated, artifact_id };
+  return { ...updated, artifact_id, before_status };
 }
 function validateContinuation(offset: number, expectedVersion?: string) {
   if (offset > 0 && !expectedVersion)

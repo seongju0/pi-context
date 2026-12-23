@@ -103,19 +103,18 @@ export function validateArtifactUpsertParams(params: Record<string, any>): void 
   if (!params.artifact_id && params.body_edits !== undefined)
     throw new Error("body_edits requires an existing artifact_id");
 }
-export function artifactUpsertReceipt<T extends Located & { artifact_id: string }>(
-  params: Record<string, any>,
-  updated: T,
-  beforeTodo?: Todo,
-) {
+export function artifactUpsertReceipt<
+  T extends Located & { artifact_id: string; before_status?: Todo["status"] },
+>(params: Record<string, any>, updated: T, beforeTodo?: Todo) {
   const document = updated.documents.find((row) => row.id === updated.artifact_id);
   if (!document) throw new Error("Updated artifact is missing from the committed catalog");
+  const beforeStatus = updated.before_status ?? beforeTodo?.status;
   return {
     saved: true,
     revision: updated.todo.revision,
     ...(!params.artifact_id ? { artifact_id: updated.artifact_id } : {}),
     version: document.current_version,
-    ...(beforeTodo && beforeTodo.status !== updated.todo.status
+    ...(beforeStatus !== undefined && beforeStatus !== updated.todo.status
       ? { status: updated.todo.status }
       : {}),
   };

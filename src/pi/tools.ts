@@ -440,7 +440,6 @@ ${projectActionFieldGuidance}`,
         }
         case "save": {
           validateArtifactUpsertParams(params);
-          const before = (await locate(root, params.id)).todo;
           const updated = await saveArtifact(
             root,
             params.id,
@@ -460,7 +459,7 @@ ${projectActionFieldGuidance}`,
             signal,
           );
           observe(updated, ctx);
-          return receiptResult(artifactUpsertReceipt(params, updated, before));
+          return receiptResult(artifactUpsertReceipt(params, updated));
         }
       }
     },
