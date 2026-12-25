@@ -27,8 +27,8 @@ function argumentsFor(argv: string[]): {
   limits: Limits;
 } {
   const command = argv[0];
-  if (!["discover", "analyze", "read"].includes(command)) fail("invalid_command");
-  const common = Object.keys(defaults);
+  if (!["discover", "analyze", "read", "roam"].includes(command)) fail("invalid_command");
+  const common = command === "roam" ? [] : Object.keys(defaults);
   const allowed =
     command === "discover"
       ? ["host", "project", "root", "limit"]
@@ -45,7 +45,20 @@ function argumentsFor(argv: string[]): {
             "event-offset",
             "limit",
           ]
-        : ["source", "entry", "field", "call-index", "nested-id", "offset", "limit"];
+        : command === "roam"
+          ? [
+              "store",
+              "conversation",
+              "through",
+              "project",
+              "event-offset",
+              "limit",
+              "max-records",
+              "max-record-bytes",
+              "max-bytes",
+              "max-output-bytes",
+            ]
+          : ["source", "entry", "field", "call-index", "nested-id", "offset", "limit"];
   const flags = new Map<string, string[]>();
   for (let i = 1; i < argv.length; i++) {
     const key = argv[i].startsWith("--") ? argv[i].slice(2) : "";
@@ -123,9 +136,31 @@ export async function main(argv = process.argv.slice(2)): Promise<string> {
   const { command, flags, limits } = argumentsFor(argv);
   const one = (key: string) => flags.get(key)?.[0];
   const many = (key: string) => flags.get(key) ?? [];
-  const budget = new Budget(limits);
   const project = one("project");
   if (command !== "read" && !uuid(project)) fail("invalid_project");
+  if (command === "roam") {
+    const { analyzeRoam, roamLimits } = await import("./roam.ts");
+    const num = (key: string, min: number) => {
+      const value = one(key);
+      return value === undefined ? undefined : integer(value, min);
+    };
+    const store = one("store");
+    const conversation = num("conversation", 1);
+    if (!store || conversation === undefined) fail("missing_roam_scope");
+    const limits = { ...roamLimits };
+    for (const key of Object.keys(limits) as (keyof typeof limits)[])
+      limits[key] = num(key, 1) ?? limits[key];
+    return analyzeRoam({
+      store,
+      project: project!,
+      conversation,
+      through: num("through", 1),
+      offset: num("event-offset", 0) ?? 0,
+      limit: num("limit", 1) ?? 50,
+      limits,
+    });
+  }
+  const budget = new Budget(limits);
   const envelope: Native = {
     schema_version: 1,
     status: "complete",

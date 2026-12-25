@@ -26,10 +26,12 @@ import {
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
 import type { HeldThing } from "@earendil-works/pi-roam/v1/worker/harness";
 import { Memory } from "../../src/roam/contract.ts";
+import { memorySections } from "../../src/roam/prompt-format.ts";
 import { create } from "../../src/core/projects/storage.ts";
 import { orientationBundle } from "../../src/core/projects/session.ts";
 import { saveArtifact, readArtifact } from "../../src/core/projects/artifacts.ts";
 import { withExistingWrite } from "../../src/core/shared/database.ts";
+import { memoryGuidance } from "../../src/core/shared/guidance.ts";
 import { maintain } from "../../src/roam/writes.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -78,7 +80,14 @@ test("Roam edits use the CLI store, refuse stale pins, and never retarget", asyn
       };
       const call = async (name: string, args: object) => json(await run(name, args));
       const attached = await call("session", { action: "attach", id: project });
-      const save = { action: "save", project, revision: row.todo.revision };
+      const status = () => call("session", { action: "status" });
+      const ready = await status();
+      assert.deepEqual(ready, {
+        selected: project,
+        generation: attached.generation,
+        revision: row.todo.revision,
+      });
+      const save = { action: "save", project: ready.selected, revision: ready.revision };
       const pin = { artifact_id: brief.id, expected_version: brief.current_version };
       for (const [args, diagnostic] of [
         [{ ...pin, title: "x".repeat(301) }, /input\.title must be at most 300 characters/],
@@ -122,7 +131,7 @@ test("Roam edits use the CLI store, refuse stale pins, and never retarget", asyn
       assert.equal(receipt.saved, true);
       assert.equal(Object.hasOwn(receipt, "status"), false);
       assert.equal((await orientationBundle(path, project)).brief.body, "From Roam\nKeep this\n");
-      assert.match(h.sections().get("project-memory")!, /From Roam/);
+      assert.match(h.sections().get(memorySections.brief)!, /From Roam/);
       const concurrent = await saveArtifact(path, project, receipt.revision, {
         id: brief.id,
         expected_version: receipt.version,
@@ -141,21 +150,32 @@ test("Roam edits use the CLI store, refuse stale pins, and never retarget", asyn
         /Stale revision/,
       );
       assert.equal((await orientationBundle(path, project)).brief.body, "New CLI decision\n");
+      const current = await status();
+      assert.deepEqual(current, { ...ready, revision: concurrent.todo.revision });
+      const body = `The reasoning\n${"a".repeat(6100)}\n${"b".repeat(6100)}`;
       const topic = await call("maintain", {
         action: "save",
-        project,
-        revision: concurrent.todo.revision,
+        project: current.selected,
+        revision: current.revision,
         title: "Design",
         kind: "design",
         description: "Scope",
         lifecycle: "current",
         required: false,
-        body: "The reasoning",
+        body,
       });
-      assert.equal(
-        await readArtifact(path, row, topic.artifact_id, topic.version),
-        "The reasoning\n",
-      );
+      assert.equal(await readArtifact(path, row, topic.artifact_id, topic.version), `${body}\n`);
+      const lineTarget = { id: topic.artifact_id, version: topic.version };
+      const firstLines = await call("document", { ...lineTarget, start_line: 1, end_line: 3 });
+      assert.equal(firstLines.total_lines, 3);
+      assert.equal(firstLines.next_line, 3);
+      const lastLines = await call("document", {
+        ...lineTarget,
+        start_line: firstLines.next_line,
+        end_line: firstLines.total_lines,
+      });
+      assert.match(lastLines.body, /^3:[a-f0-9]{16}\|b+\n$/);
+      assert.equal(lastLines.next_line, null);
       const policy = {
         action: "set_context_state",
         project,
@@ -193,16 +213,30 @@ test("Roam edits use the CLI store, refuse stale pins, and never retarget", asyn
       const losers = calls.slice(0, 2).filter((call: { error?: string }) => call.error);
       assert.equal(losers.length, 1);
       assert.match(losers[0].error, /Project memory is busy/);
-      assert.deepEqual(calls[2], { selected: project, generation: attached.generation });
-      const selected = (await call("session", { action: "status" })).selected;
+      const final = await status();
+      const during = calls[2];
+      if (during.error) {
+        assert.equal(final.selected, other.todo.id);
+        assert.match(during.error, /Selection changed/);
+      } else if (during.selected === project && during.revision === restored.revision) {
+        assert.deepEqual(during, { ...ready, revision: restored.revision });
+      } else {
+        assert.deepEqual(during, final);
+      }
       const after = await orientationBundle(path, project);
       assert.equal(
         (await orientationBundle(path, other.todo.id)).project.context.revision,
         other.todo.revision,
       );
-      if (selected === project) assert.equal(after.project.context.revision, restored.revision + 1);
-      else {
-        assert.equal(selected, other.todo.id);
+      if (final.selected === project) {
+        assert.equal(after.project.context.revision, restored.revision + 1);
+        assert.deepEqual(final, { ...ready, revision: after.project.context.revision });
+      } else {
+        assert.deepEqual(final, {
+          selected: other.todo.id,
+          generation: attached.generation + 1,
+          revision: other.todo.revision,
+        });
         assert.equal(after.project.context.revision, restored.revision);
         assert.match(await run("maintain", retire), /attached project ID/);
       }
@@ -342,10 +376,14 @@ test("v1 grants stay read-only until an admin confirms at the original workspace
       const guidance = /Remember what changes decisions/;
       const maintenanceHint = /Use maintain only for the attached project/;
       assert.match(await request("return 'maintain' in m"), /false/);
-      const readOnlyPrompt = h.sections().get("project-memory")!;
+      const readOnlyPrompt = h.sections().get(memorySections.identity)!;
       assert.match(readOnlyPrompt, /# Context brief/);
       assert.doesNotMatch(readOnlyPrompt, guidance);
       assert.doesNotMatch(readOnlyPrompt, maintenanceHint);
+      const readOnlyBrief = h.sections().get(memorySections.brief)!;
+      const readOnlyCatalog = h.sections().get(memorySections.catalog)!;
+      assert.match(readOnlyBrief, /## Project Brief/);
+      assert.match(readOnlyCatalog, /## Document index/);
       const edit = {
         action: "save" as const,
         project: project.todo.id,
@@ -354,6 +392,24 @@ test("v1 grants stay read-only until an admin confirms at the original workspace
         expected_version: project.documents[0].current_version,
         body: "Approved upgrade",
       };
+      const preview = {
+        action: "preview",
+        project: edit.project,
+        revision: edit.revision,
+        changes: [
+          {
+            action: "replace_brief",
+            artifact_id: edit.artifact_id,
+            expected_version: edit.expected_version,
+            body: "Unapproved draft",
+          },
+        ],
+      };
+      assert.match(await request("return await m.distill({action:'inspect'})"), /"footprint"/);
+      const previewResult = await request(`return await m.distill(${JSON.stringify(preview)})`);
+      assert.match(previewResult, /"savings_chars"/);
+      assert.doesNotMatch(previewResult, /Unapproved draft/);
+      assert.match(await request("return 'maintain' in m"), /false/);
       // The server must deny a call even if the caller bypasses tool discovery.
       await assert.rejects(held.ref.maintain!(edit, ctx), /Confirm maintenance/);
       await server.host.root(
@@ -374,9 +430,14 @@ test("v1 grants stay read-only until an admin confirms at the original workspace
       // The server update and the worker's held state propagate separately.
       await until(held.ref.approved!, (value) => value === true, ctx);
       assert.match(await request("return 'maintain' in m"), /true/);
-      const approvedPrompt = h.sections().get("project-memory")!;
-      assert.match(approvedPrompt, guidance);
+      const approvedPrompt = h.sections().get(memorySections.identity)!;
+      assert.ok(
+        approvedPrompt.includes(memoryGuidance),
+        "approved Roam orientation delivers the shared topic maintenance guidance",
+      );
       assert.match(approvedPrompt, maintenanceHint);
+      assert.equal(h.sections().get(memorySections.brief), readOnlyBrief);
+      assert.equal(h.sections().get(memorySections.catalog), readOnlyCatalog);
       const machine = await server.host.root(
         async (c) => (await c.get(OneThing, { kind: ThisDevice.name })).thing.value,
         ctx,
@@ -393,6 +454,10 @@ test("v1 grants stay read-only until an admin confirms at the original workspace
           { principal: person },
         );
       await show(false);
+      assert.match(
+        await request("return await m.distill({action:'inspect'})"),
+        /requires access to This device/,
+      );
       const save = `return await m.maintain(${JSON.stringify(edit)})`;
       assert.match(await request(save), /requires access to This device/);
       assert.equal(

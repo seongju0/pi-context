@@ -29,9 +29,11 @@ import { readArtifactLines, readArtifactPage, saveArtifact } from "../core/proje
 import { pageResult } from "../core/shared/retrieval.ts";
 import { readRecordPage } from "../core/projects/records.ts";
 import { tighten } from "../core/projects/tightening.ts";
-import { projectReadView, summary } from "../core/projects/session.ts";
+import { orientationInRead, projectReadView, summary } from "../core/projects/session.ts";
 import { recap, recapFormat } from "./recap.ts";
 import { renderRecapMarkdown } from "../core/projects/brief.ts";
+import { distill } from "../core/projects/distill.ts";
+import { piOrientationPresentation } from "./orientation.ts";
 import { dependencyView } from "../core/projects/dependencies.ts";
 import { searchContext, contextOperation } from "../core/discovery/discovery.ts";
 import { validateKnowledgeInput, knowledgeOperation } from "../core/knowledge/library.ts";
@@ -43,7 +45,7 @@ import {
   readLink,
   validateLinkInput,
 } from "../core/links/links.ts";
-import { withRead } from "../core/shared/database.ts";
+import { withExistingRead, withRead } from "../core/shared/database.ts";
 import {
   artifactUpsertReceipt,
   checkpointReceipt,
@@ -401,7 +403,8 @@ ${projectActionFieldGuidance}`,
     name: "context_document",
     label: "Context document",
     description: documentActionFieldGuidance,
-    promptSnippet: "Read pinned sources and save the project Brief or topics.",
+    promptSnippet:
+      "Read pinned sources, inspect or preview project memory cleanup, or save the Brief or topics.",
     parameters: Type.Unsafe<any>(toolSchemas.context_document),
     outputSchema: Type.Unknown(),
     executionMode: "sequential",
@@ -409,6 +412,30 @@ ${projectActionFieldGuidance}`,
     async execute(_callId, params, signal, _onUpdate, ctx) {
       validateDocumentInput(params);
       switch (params.action) {
+        case "inspect":
+        case "preview": {
+          const selected = session.selected;
+          if (!selected) throw new Error("Attach a project first");
+          const bundle = withExistingRead(
+            root,
+            (db, root) => orientationInRead(db, root, selected),
+            signal,
+          );
+          return result(
+            distill(
+              bundle,
+              params.action === "inspect"
+                ? { action: "inspect" }
+                : {
+                    action: "preview",
+                    project: params.id,
+                    revision: params.revision,
+                    changes: params.changes,
+                  },
+              piOrientationPresentation,
+            ),
+          );
+        }
         case "set_context_state": {
           const { id: projectId, revision: expected, reason, hide, restore, retire } = params;
           const input = {

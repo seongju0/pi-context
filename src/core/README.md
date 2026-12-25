@@ -63,15 +63,15 @@ Document ordinals are nonnegative and unique per owner. Brief is ordinal 0 and e
 - **Read views and validation:** `projects/session.ts` owns `projectReadView` for active/full project reads. `context_project read` defaults to full; regenerated discovery/link targets explicitly use active. Shared per-action validators in `projects/inputs.ts` reject irrelevant project/document fields in the Pi adapter before reads/UI; consent and exact accepted replay remain with domain owners.
 - **Orientation:** `context_model:3` contains `{selected,project:{directory,context,dependency},brief,document_index,grounding,prerequisites,links,watch}`. Exactly one selected Brief descriptor/body is inline, not duplicated in `project.context`. The index includes only explicitly enrolled, non-hidden current topics plus the selected owner's immutable archive descriptor when present. Removing a ref removes topic enrollment. The own intrinsic Brief is not repeated in the index; archive is a labelled historical exception, not a current governing topic.
 - **Direct sources:** Project-grounding loads only that source's compact metadata and Brief in one hop, not its topics/archive/neighbors. Topic counts use stored revision metadata, not body reads.
-- **Rendering and recap:** `projects/brief.ts` renders complete deterministic Markdown with safe literal blocks and residual metadata; it does not summarize, infer approval or choose different sources. Recap combines saved orientation with bounded host-owned session evidence, not live verification or automatic progress prose.
+- **Rendering and recap:** `projects/brief.ts` renders complete deterministic Markdown with safe literal blocks and residual metadata; it does not summarize, infer approval or choose different sources. A shared compact presentation factors repeat metadata only in model-facing orientation, with each host's native pinned read syntax and access. Recap combines saved orientation with bounded host-owned session evidence, not live verification or automatic progress prose.
 
 ### How to page source documents
 
 Descriptors are source-qualified: `{source_owner_id,artifact_id,role,kind,format,title,description,lifecycle,required,version,chars,applies_to,read_only,read}`. Versions are opaque; `.md` tokens do not imply physical files or content type. Character pages stay at most 12000 characters, with pinned continuations; line reads require current `expected_version` on every page and return hash anchors.
 
-A document descriptor's `read` object works as-is in the Pi `context_document` tool. Only reads accept the optional `tool: "context_document"` label. Other tools and legacy scoped readers retain their own input contracts.
+In Pi CLI, pass a descriptor's `read` object as-is to `context_document` when present. If compact orientation omits it, apply `document_defaults` and build the pinned arguments from `document_read.input_defaults` and `document_read.input_fields`. Only reads accept the optional `tool: "context_document"` label. Other tools and legacy scoped readers retain their own input contracts.
 
-- **Characters:** pass `descriptor.read`, then add `offset: page.next_offset` and `expected_version: page.version` until `next_offset` is null.
+- **Characters:** pass the pinned read target, then add `offset: page.next_offset` and `expected_version: page.version` until `next_offset` is null.
 - **Lines:** add `start_line` and `end_line` to the pinned target. Don't send `offset` or `limit` with them.
 
 ### How to author and read back documents

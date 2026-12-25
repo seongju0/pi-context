@@ -73,6 +73,8 @@ export function validateDocumentInput(input: unknown): asserts input is Record<s
       "start_line",
       "end_line",
     ],
+    inspect: [],
+    preview: ["id", "revision", "changes"],
     save: [
       "id",
       "revision",
@@ -89,6 +91,13 @@ export function validateDocumentInput(input: unknown): asserts input is Record<s
     ],
     set_context_state: ["id", "revision", "reason", "hide", "restore", "retire"],
   };
+  const required: Record<string, string[]> = {
+    read: ["id", "artifact_id"],
+    inspect: [],
+    preview: ["id", "revision", "changes"],
+    save: ["id", "revision"],
+    set_context_state: ["id", "revision", "reason"],
+  };
   validateActionShape(
     {
       ...toolSchemas.context_document,
@@ -98,15 +107,7 @@ export function validateDocumentInput(input: unknown): asserts input is Record<s
           (toolSchemas.context_document.properties as Record<string, JsonSchema>)[key],
         ]),
       ),
-      required: [
-        "action",
-        "id",
-        ...(value.action === "read"
-          ? ["artifact_id"]
-          : value.action === "set_context_state"
-            ? ["revision", "reason"]
-            : ["revision"]),
-      ],
+      required: ["action", ...required[value.action]],
     },
     input,
     "context_document",

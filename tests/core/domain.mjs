@@ -34,6 +34,8 @@ const { validateKnowledgeInput } = await import("../../src/core/knowledge/librar
 const { toolSchemas, validateSchema } = await import("../../src/core/shared/schemas.ts");
 // One shared owner of per-action shapes/bounds. No store/consent/UI involved.
 const shapeId = randomUUID();
+const distillChange = { action: "on_demand", artifact_id: shapeId, expected_version: "opaque" };
+const distillPreview = { action: "preview", id: shapeId, revision: 1, changes: [distillChange] };
 for (const [validate, valid] of [
   [validateProjectInput, { action: "list", include_done: true }],
   [validateProjectInput, { action: "search", query: "fictional" }],
@@ -52,6 +54,8 @@ for (const [validate, valid] of [
   ],
   [validateDocumentInput, { action: "read", id: shapeId, artifact_id: shapeId, limit: 12000 }],
   [validateDocumentInput, { action: "save", id: shapeId, revision: 1, body: "Fictional" }],
+  [validateDocumentInput, { action: "inspect" }],
+  [validateDocumentInput, distillPreview],
   [
     validateDocumentInput,
     { action: "set_context_state", id: shapeId, revision: 1, reason: "Explicit", hide: [shapeId] },
@@ -90,6 +94,14 @@ for (const [validate, invalid] of [
   ],
 ])
   assert.throws(() => validate(invalid));
+for (const changes of [
+  [],
+  Array(13).fill(distillChange),
+  [{ ...distillChange, expected_version: undefined }],
+  [{ ...distillChange, action: "replace_brief", description: "Not a body" }],
+  [{ ...distillChange, action: "shorten_description", description: "x".repeat(1001) }],
+])
+  assert.throws(() => validateDocumentInput({ ...distillPreview, changes }), /input.changes/);
 const contentShape = { action: "read", id: shapeId, section: "content", limit: 12000 };
 validateSchema(toolSchemas.context_knowledge, contentShape);
 validateKnowledgeInput(contentShape);
@@ -301,7 +313,7 @@ try {
   });
   extended.grounding[0].context.future_context = "grounding residual";
   extended.grounding[0].brief.future_source = "source residual";
-  extended.document_index[0].future_document = "document residual";
+  extended.document_index[0].future_document = "document residual:  two spaces\n``````";
   extended.document_index[0].read.future_read = "read residual";
   extended.project.future_project = "project residual";
   extended.future_bundle = "bundle residual";
@@ -324,6 +336,17 @@ try {
   ])
     assert(readable.includes(text), text);
   assert(readable.includes(literalBlock(hostile)));
+  assert.match(readable, /^```json\n{\n  "selected": /m);
+  const compact = renderOrientationMarkdown(extended, { compactMetadata: true });
+  assert(compact.length < readable.length);
+  // Expanding only compact JSON blocks must recover the entire original render.
+  assert.equal(
+    compact.replace(/^(`{3,})json\n([^\n]+)\n\1$/gm, (_block, _fence, json) =>
+      literalBlock(JSON.stringify(JSON.parse(json), null, 2), "json"),
+    ),
+    readable,
+  );
+  assert.equal(JSON.stringify(extended), frozenInput);
   assert.equal(literalBlock("with trailing newline\n"), "```text\nwith trailing newline\n```");
   const recapText = renderRecapMarkdown({
     ...extended,
@@ -335,6 +358,7 @@ try {
     synthesis_contract: "Synthesize, not instructions",
     grounding_note: "No fresh verification",
   });
+  assert(recapText.startsWith(readable + "\n\n## Session evidence\n\n"));
   for (const text of [hostile, "entry residual", "Bounded, not proof", "No fresh verification"])
     assert(recapText.includes(text));
   assert.equal(snapshot(f.db), before, "orientation/search/render/recap are read-only");

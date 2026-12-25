@@ -1,6 +1,8 @@
 // Run from the repository root: npm test. Direct: node tests/pi/projects.mjs
 import assert from "node:assert/strict";
 import { assertWriteReceipt } from "../core/fixtures/receipts.mjs";
+import { distillationFixture } from "../core/fixtures/distill.ts";
+import { checkDistillation, projectedDocumentReads } from "./distill.mjs";
 import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, mkdir, symlink, writeFile, stat } from "node:fs/promises";
@@ -1167,6 +1169,21 @@ try {
     command.getArgumentCompletions("").map((x) => x.value),
     ["attach", "refresh", "recap", "preserve", "document-state", "detach", "status", "set-status"],
   );
+  await command.handler("document-state", pi.ctx);
+  const reviewRequest = pi.stored.at(-1);
+  assert.equal(reviewRequest.type, "user_request");
+  assert.match(reviewRequest.content, /requests a proposal, not approval/);
+  assert.match(
+    reviewRequest.content,
+    /context_document inspect.*current pinned sources.*context_document preview for supported changes/,
+  );
+  assert.match(reviewRequest.content, /exact proposed changes, rationale and effects/);
+  assert.match(
+    reviewRequest.content,
+    /Ask for explicit approval.*before any cleanup; do not write/,
+  );
+  assert.deepEqual(pi.stored, [...commandHistory, reviewRequest], "command only requests review");
+  assert.equal(savedJSON(child), commandState);
   await command.handler("preserve", pi.ctx);
   assert.equal(pi.stored.at(-1).type, "user_request");
   await pi.call("context_session", {
@@ -3291,6 +3308,7 @@ try {
     allowModelNetwork: false,
   });
   let phase = "preserve";
+  let distillCall;
   let providerTurns = 0;
   let summaries = 0;
   const requests = [];
@@ -3391,6 +3409,9 @@ try {
               arguments: args,
             },
           ];
+          input = 1000;
+        } else if (phase === "distill" && providerTurns === 1) {
+          content = [{ type: "toolCall", ...distillCall }];
           input = 1000;
         } else if (phase === "jump" && providerTurns === 1) {
           content = [
@@ -3707,6 +3728,62 @@ try {
     );
   } finally {
     session.dispose();
+  }
+
+  // Same synthetic project shape as the native Roam Code Mode journey, on the real Pi SDK.
+  const distillStore = join(root, "context.sqlite");
+  const distillFixture = await distillationFixture(distillStore);
+  await resourceLoader.reload();
+  const distillManager = SessionManager.create(scratch, join(scratch, "sdk-distill-sessions"));
+  const { session: distillSession } = await createAgentSession({
+    cwd: scratch,
+    agentDir: scratch,
+    model: modelRuntime.getModel("todo-synthetic", "physical"),
+    modelRuntime,
+    settingsManager,
+    sessionManager: distillManager,
+    resourceLoader,
+  });
+  try {
+    await distillSession.bindExtensions({
+      onError: (error) => {
+        throw error;
+      },
+    });
+    const branch = () => distillManager.getBranch();
+    let callNumber = 0;
+    await checkDistillation(distillStore, distillFixture, {
+      tool: async (name, args) => {
+        providerTurns = 0;
+        phase = "distill";
+        distillCall = { id: `sdk-distill-${++callNumber}`, name, arguments: args };
+        await distillSession.prompt("Exercise the synthetic project-memory read contract.");
+        assert.equal(providerTurns, 2, "tool use and natural follow-up only");
+        return branch().findLast(
+          (entry) =>
+            entry.type === "message" &&
+            entry.message.role === "toolResult" &&
+            entry.message.toolCallId === distillCall.id,
+        )?.message;
+      },
+      branch,
+      prompt: () => {
+        const request = requests.at(-1);
+        const texts = request.messages.flatMap(({ content }) =>
+          typeof content === "string"
+            ? [content]
+            : (content ?? []).filter(({ type }) => type === "text").map(({ text }) => text),
+        );
+        const boundary = texts.find((text) =>
+          text.includes("Durable project context loaded at a session boundary"),
+        );
+        assert.ok(boundary);
+        return boundary.slice(boundary.indexOf("# Context brief"));
+      },
+      compact: () => distillSession.compact(),
+    });
+  } finally {
+    distillSession.dispose();
   }
 
   // Outcome consent is scalar, separate from document prose; retired record gates
@@ -4488,13 +4565,13 @@ try {
   const namespaceTarget = namespacePayload.document_index[0].read;
   assert.equal(namespaceTarget.tool, "context_document");
   assert.equal(currentBrief.details.brief_format, "markdown-v2");
-  for (const text of [
-    namespacePayload.selected,
-    namespacePayload.document_index[0].title,
-    JSON.stringify(namespaceTarget, null, 2).replaceAll("\n", "\n  "),
-  ])
+  for (const text of [namespacePayload.selected, namespacePayload.document_index[0].title])
     assert.ok(currentBrief.content.includes(text), text);
-  const { tool: namespaceTool, ...namespaceArgs } = namespaceTarget;
+  const namespaceProjectedRead = projectedDocumentReads(currentBrief.content).find(
+    ({ artifact_id }) => artifact_id === namespaceTarget.artifact_id,
+  ).read;
+  assert.deepEqual(namespaceProjectedRead, namespaceTarget);
+  const { tool: namespaceTool, ...namespaceArgs } = namespaceProjectedRead;
   assert.match(
     (await namespaceReopened.call(namespaceTool, namespaceArgs)).body,
     /READ_ONCE_REQUIRED_BODY/,
@@ -4652,12 +4729,14 @@ try {
     );
     assert.equal(appendedPayload.selected, boundaryTodo.todo.id);
     assert.equal(appendedBrief.details.brief_format, "markdown-v2");
-    for (const text of [
-      appendedPayload.selected,
-      appendedPayload.project.context.title,
-      JSON.stringify(appendedPayload.document_index[0].read, null, 2).replaceAll("\n", "\n  "),
-    ])
+    for (const text of [appendedPayload.selected, appendedPayload.project.context.title])
       assert.ok(appendedBrief.content.includes(text), text);
+    assert.deepEqual(
+      projectedDocumentReads(appendedBrief.content).find(
+        ({ artifact_id }) => artifact_id === appendedPayload.document_index[0].artifact_id,
+      ).read,
+      appendedPayload.document_index[0].read,
+    );
     assert.deepEqual(
       appendedPayload,
       JSON.parse(JSON.stringify(await resumeBundle(root, boundaryTodo.todo.id))),
@@ -5259,9 +5338,14 @@ try {
     child.todo.id,
     injected.document_index.at(-1).title,
     injected.document_index.at(-1).description,
-    JSON.stringify(injected.document_index.at(-1).read, null, 2).replaceAll("\n", "\n  "),
   ])
     assert.ok(largeDelivered.content.includes(text), text);
+  assert.deepEqual(
+    projectedDocumentReads(largeDelivered.content).find(
+      ({ artifact_id }) => artifact_id === injected.document_index.at(-1).artifact_id,
+    ).read,
+    injected.document_index.at(-1).read,
+  );
   for (const question of injected.project.context.open_questions)
     assert.ok(largeDelivered.content.includes(question.text));
   const beforeLargeRecap = structuredClone(largeSession.stored);

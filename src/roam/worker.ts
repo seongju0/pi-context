@@ -29,6 +29,8 @@ import {
 import { memoryGuidance } from "../core/shared/guidance.ts";
 import { memory } from "../../plugin.ts";
 import {
+  Distill,
+  DistillResult,
   Document,
   Matches,
   Memory,
@@ -43,6 +45,7 @@ import {
   Session,
   Status,
 } from "./contract.ts";
+import { memorySections } from "./prompt-format.ts";
 
 // The setting grants access, not a shared selection. Only this session's worker owns its ID.
 const Attachment = defineDoc<{ setting: string; project: string | null; generation: number }>({
@@ -197,7 +200,12 @@ export default defineFacet((host, self) => {
         throw invalid("args", "Only attach requires a full project ID.");
       return invoke(conversation, async (use) => {
         const before = await selection(api, ctx);
-        if (action === "status") return before;
+        if (action === "status") {
+          if (!before.selected) return before;
+          const { revision } = await use.revision({ project: before.selected }, ctx);
+          if ((await selection(api, ctx)).generation !== before.generation) throw changed();
+          return { ...before, revision };
+        }
         const selected = action === "detach" ? null : (id ?? before.selected);
         if (action === "refresh" && !selected) throw invalid("args", "Attach a project first.");
         const revision = selected
@@ -241,7 +249,7 @@ export default defineFacet((host, self) => {
       scope: "main",
       replay: "unsafe",
       description:
-        "Maintain only the attached project. Pass project (full ID) and revision. save: existing Brief/topic requires artifact_id and expected_version, with body or anchored body_edits (start/end are line:hash, new_text replaces inclusive lines). New topic needs title, kind, description, lifecycle, required and body. set_context_state: reason and topic IDs to hide, restore or retire. Verify uncertain results before retrying.",
+        "Maintain only the attached project. Use session status for selected (pass as project) and revision; no project discovery needed. save: existing Brief/topic requires artifact_id and expected_version, with body or anchored body_edits (start/end are line:hash, new_text replaces inclusive lines). New topic needs title, kind, description, lifecycle, required and body. set_context_state: reason and topic IDs to hide, restore or retire. A save may have committed even if a later read fails. Check session status and read the document to verify before retrying.",
       parameters: Maintenance,
       structuredOutputSchema: Receipt,
       execute: async (input, api, ctx) =>
@@ -256,6 +264,49 @@ export default defineFacet((host, self) => {
           return answered(await use.maintain(input, ctx));
         }),
     });
+    type PromptPart = keyof typeof memorySections;
+    async function loadPrompt(
+      {
+        conversationId,
+        read,
+      }: { conversationId: ConversationId; read: Pick<DocumentReader, "snapshot"> },
+      ctx: Context,
+    ): Promise<Partial<Record<PromptPart, string>> | undefined> {
+      try {
+        if (!access(conversationId)) return;
+        const { selected, generation } = await selection(read, ctx);
+        if (!selected) return;
+        const rendered = await invoke(conversationId, (use) =>
+          use.promptSections({ project: selected }, ctx),
+        );
+        if ((await selection(read, ctx)).generation !== generation || !access(conversationId))
+          return;
+        ctx.abortSignal?.throwIfAborted();
+        if ("warning" in rendered) return { identity: rendered.warning };
+        if (!approved) return rendered;
+        return {
+          ...rendered,
+          identity: `${memoryGuidance}\nUse maintain only for the attached project within current authorization. Do not edit a read-only archive.\n\n${rendered.identity}`,
+        };
+      } catch {
+        // The harness keeps the old section if a callback throws. Clear all
+        // project content together on access/selection/transport failures.
+        return undefined;
+      }
+    }
+    // Durable passes the same input object to every section in a prepare, and
+    // allocates a fresh one for the next prepare. Share only this render's read.
+    const renders = new WeakMap<object, ReturnType<typeof loadPrompt>>();
+    function projectSection(part: PromptPart) {
+      return section(memorySections[part], async (input, ctx) => {
+        let render = renders.get(input);
+        if (!render) {
+          render = loadPrompt(input, ctx);
+          renders.set(input, render);
+        }
+        return (await render)?.[part];
+      });
+    }
     return {
       again: againWhen([grant.approved], (value) => value),
       description:
@@ -277,7 +328,7 @@ export default defineFacet((host, self) => {
           name: agentTool(Memory.name, "session"),
           scope: "main",
           description:
-            "Check status, attach by full project id, refresh or detach this session only. Only attach takes id. The Brief follows on the next request.",
+            "Check status, attach by full project ID, refresh or detach this session only. Only attach takes id. When attached, status returns selected (project ID) and its current revision for maintain, without project discovery. The Brief follows on the next request.",
           parameters: Session,
           structuredOutputSchema: Status,
           replay: "unsafe",
@@ -290,7 +341,7 @@ export default defineFacet((host, self) => {
           name: agentTool(Memory.name, "document"),
           scope: "main",
           description:
-            "Read a document owned by the attached project by artifact ID. Continue with version and next_offset as offset. For anchored lines pass version, start_line and end_line instead of offset/limit.",
+            "Read a document owned by the attached project by artifact ID. Character limit: 12000 per page. Positive offset requires the returned version; continue with next_offset as offset. For anchored lines pass version, start_line and end_line instead of offset/limit. Use total_lines to bound the range and next_line to continue a truncated range; don't request parallel ranges before knowing the document length.",
           parameters: Document,
           structuredOutputSchema: DocumentResult,
           replay: "safe",
@@ -304,10 +355,23 @@ export default defineFacet((host, self) => {
             ),
         }),
         defineTool({
+          name: agentTool(Memory.name, "distill"),
+          scope: "main",
+          replay: "safe",
+          description:
+            "Read-only distillation for the attached project. Inspect reports rendered characters (not tokens) and the heaviest optional owner-topic descriptors, not their bodies. Read pinned evidence with document/search. Propose exact before/after lessons with rationale, scope and uncertainty; never cut by age or size alone. Hiding removes a topic from the active index and ordinary Roam search here and in referencing projects. Keep its full artifact ID in the discoverable Brief before hiding; a recorded version is provenance and can go stale. Preview up to 12 combined changes (replace_brief, shorten_description, on_demand) with the inspected project/revision and each artifact_id/expected_version. Show estimated savings for this orientation only and ask for explicit approval of those changes. Only then use maintain if authorized, checking pins, receipts and readback. Stop on drift or partial save. Distill never applies changes.",
+          parameters: Distill,
+          structuredOutputSchema: DistillResult,
+          execute: async (input, api, ctx) =>
+            answered(
+              await attached(api, ctx, (use, project) => use.distill({ project, input }, ctx)),
+            ),
+        }),
+        defineTool({
           name: agentTool(Memory.name, "search"),
           scope: "main",
           description:
-            "Find passages in the attached project and direct sources. Only selected-owner hits offer document reads. Continue with next_cursor.",
+            "Start here for focused questions: search for targeted passages in the attached project and direct sources. Only selected-owner hits offer document reads. Continue with next_cursor.",
           parameters: Search,
           structuredOutputSchema: Matches,
           replay: "safe",
@@ -317,24 +381,7 @@ export default defineFacet((host, self) => {
             ),
         }),
       ],
-      prompt: [
-        section("project-memory", async ({ conversationId, read }, ctx) => {
-          try {
-            if (!access(conversationId)) return undefined;
-            const { selected, generation } = await selection(read, ctx);
-            if (!selected) return undefined;
-            const brief = await invoke(conversationId, (use) =>
-              use.prompt({ project: selected }, ctx),
-            );
-            if ((await selection(read, ctx)).generation !== generation) return undefined;
-            return approved && brief.startsWith("# Context brief")
-              ? `${memoryGuidance}\nUse maintain only for the attached project within current authorization. Do not edit a read-only archive.\n\n${brief}`
-              : brief;
-          } catch {
-            return undefined;
-          }
-        }),
-      ],
+      prompt: [projectSection("identity"), projectSection("brief"), projectSection("catalog")],
     };
   });
 });

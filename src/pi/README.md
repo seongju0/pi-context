@@ -48,13 +48,25 @@ Pi loads [index.ts](index.ts) from the package or a direct adapter link. [regist
 | Stage   | Representation                                                                                                                                                                                        |
 | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Save    | Complete JSON with guidance, watch, load identity and reconciliation state. Current markers: `context_model:3`, `project_tool_api:6`, `anchor_version:2`.                                             |
-| Send    | The `context` hook projects a [Markdown](../core/projects/brief.ts) copy of an attached `markdown-v2` snapshot at its anchor. The journal stays intact.                                               |
+| Send    | The `context` hook projects a compact Markdown copy of an attached `markdown-v2` snapshot at its anchor. The journal stays intact.                                                                    |
 | Restore | Reuse compatible boundaries. For current labels with older API markers, `markdown-v1` or missing format, retain selection and refresh on the next supported load. Never convert old entries in place. |
 | Recap   | Complete Markdown and full structured values with bounded active-branch excerpts. No refresh.                                                                                                         |
 
 [Orientation](../core/README.md#what-a-project-read-or-attachment-loads) includes the Brief, index, direct grounding and pinned read targets, not topic or archive bodies.
 
+In the projected copy, a legend can replace repeated document fields and read objects. Apply `document_defaults`, then take `document_read.input_defaults` and map each argument in `input_fields` from the descriptor. For example, `id` comes from `source_owner_id` and `expected_version` comes from `version`. This works for owner and foreign topics, Briefs and archives. If the projection uses inline `read` objects instead, pass them directly. Saved JSON, recap and other tool results keep their existing formats.
+
 The footer estimates projected text including guidance, not notices, tools or later reads. Pi's compactor can see saved JSON. Its thresholds and actual provider input are separate; other extensions can transform requests.
+
+### Review and distill project memory
+
+At **48,000 JavaScript string characters or more**, the projected orientation includes a cue to review it once when relevant. Nothing is cut or saved, and the cue does not start another turn. You can also request a review below the threshold.
+
+1. Call `context_document` with `action: "inspect"` (no other fields). It measures the current attachment and returns the Brief pin, up to 12 optional owner topics ranked by index size, and protected counts. Open the relevant pinned documents before proposing changes; size or age alone is not a reason to cut.
+2. Call `context_document` with `action: "preview"`, `id` (the inspected `project`), `revision`, and 1–12 `changes`. Each change needs `artifact_id` and `expected_version`: `replace_brief` takes `body`, `shorten_description` takes `description`, and `on_demand` accepts only an optional indexed owner topic. Propose at most one change per document. Archives and foreign topics are not cleanup targets.
+3. Show exact changes, rationale, scope, uncertainty and estimated savings. Ask for explicit approval of the specific cleanup before using existing `save` or `set_context_state`, and only within your assignment. Hiding removes a topic from active orientation and active search, including in referencing projects. Keep its full artifact ID discoverable in the Brief; a recorded version can go stale. Full project reads and full search can still find retained sources. Use current pins and verify receipts and readback. Stop on drift or a partial save.
+
+Inspect and preview read the live attached project without refreshing the loaded boundary, acknowledging reconciliation or applying changes. Estimates count only this orientation, including its review cue, not session guidance, tokens or effects on referencing projects. They hold revision/version, dates and other metadata fixed, and can show negative savings. Preview does not judge the draft or grant approval; arguments can still appear in session history.
 
 ## Resume sessions after the label cleanup
 
@@ -82,8 +94,11 @@ After loading the updated extension, supply the known project ID if available an
 | ---------------------------------------- | ------------------------------------------------------------------ |
 | No arguments or `status`                 | Help or read-only attachment details                               |
 | `attach <selector>`, `refresh`, `detach` | Select, reload or leave the project. Bare `attach` prints usage.   |
-| `recap`, `preserve`, `document-state`    | Request a status summary, preservation or topic maintenance        |
+| `recap`, `preserve`                      | Request a status summary or preservation                           |
+| `document-state`                         | Request a topic-maintenance proposal, not approval to apply it     |
 | `set-status [status]`                    | Change local progress subject to confirmation and completion rules |
+
+`/context document-state` asks the agent to inspect current pinned evidence, preview supported changes and explain exactly what would change. It does not approve cleanup. The agent must ask for explicit approval of the specific changes before writing.
 
 Retired `resume`, `checkpoint`, `tighten` and `leave` forms print guidance. They aren't aliases or project selectors.
 

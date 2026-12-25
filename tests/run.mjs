@@ -39,7 +39,7 @@ if (runAll || args.has("--pi")) {
   }
 }
 
-if (runAll || args.has("--usage")) suites.push("tests/usage.mjs");
+if (runAll || args.has("--usage")) suites.push("tests/usage.mjs", "tests/usage-roam.mjs");
 
 const failures = [];
 for (const suite of suites) {

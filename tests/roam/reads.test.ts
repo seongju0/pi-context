@@ -22,7 +22,11 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
 import { Memory, Panel } from "../../src/roam/contract.ts";
+import { memorySections } from "../../src/roam/prompt-format.ts";
+import { memoryPatches, memoryText, shownMemory, untagMemory } from "./prompt-fixture.ts";
+import { writeReference } from "../../src/core/links/links.ts";
 import { saveArtifact } from "../../src/core/projects/artifacts.ts";
+import { orientationBundle } from "../../src/core/projects/session.ts";
 import { create } from "../../src/core/projects/storage.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -36,13 +40,14 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
     const title = "Synthetic continuity 7824";
     const row = await create(path, "project", title, "Exercise the adapter");
     const neighbor = await create(path, "project", "Synthetic continuity alternate", "Other owner");
+    const topicStart = "Secret topic wording only in a document\n";
     const topic = await saveArtifact(path, row.todo.id, row.todo.revision, {
       title: "Design notes",
       description: "Detailed rules",
       kind: "design",
       lifecycle: "current",
       required: false,
-      body: "Secret topic wording only in a document",
+      body: topicStart + "x".repeat(49_000),
     });
     const brief = topic.documents.find((d) => d.role === "brief")!;
     const updated = await saveArtifact(path, row.todo.id, topic.todo.revision, {
@@ -105,8 +110,11 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
       };
       const discover = await read("project", { query: "continuity" });
       assert.equal(discover.items.length, 2);
-      assert.equal((await read("session", { action: "status" })).selected, null);
-      assert.equal(h.sections().get("project-memory"), undefined);
+      assert.deepEqual(await read("session", { action: "status" }), {
+        selected: null,
+        generation: 0,
+      });
+      assert.equal(memoryText(h), undefined);
       assert.match(await run("search", { query: "wording" }), /Attach a project first/);
       const attach = { action: "attach", id: row.todo.id };
       await h.host.root(
@@ -131,18 +139,24 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
       assert.equal(selected.selected, row.todo.id);
       assert.equal(selected.revision, updated.todo.revision);
       assert.deepEqual(await read("session", attach), selected);
-      const injected = h.sections().get("project-memory")!;
+      const injected = memoryText(h)!;
       assert.match(injected, /Use the agreed scope/);
       assert.match(injected, /Design notes/);
-      assert.doesNotMatch(injected, /"context_document"/);
-      const descriptor = [...injected.matchAll(/```json\n([\s\S]*?)\n```/g)]
+      assert.doesNotMatch(injected, /"context_document"|Context maintenance review/);
+      const descriptor = [...injected.matchAll(/```json\n([^\n]+)\n```/g)]
         .map((match) => JSON.parse(match[1]))
         .find((record) => record.artifact_id === topic.artifact_id);
-      assert.equal(descriptor.read.tool, "seongju__pi_context__memory__document");
-      assert.equal(descriptor.read.input.version, descriptor.version);
+      assert.ok(descriptor, "topic metadata is fenced, compact JSON");
+      assert.ok(descriptor.chars > 48_000, "topic length does not count toward the review cue");
       assert.equal(
-        (await read("document", descriptor.read.input)).body,
-        "Secret topic wording only in a document\n",
+        (
+          await read("document", {
+            id: descriptor.artifact_id,
+            version: descriptor.version,
+            limit: topicStart.length,
+          })
+        ).body,
+        topicStart,
       );
       assert.doesNotMatch(
         injected,
@@ -153,7 +167,7 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
         await run("session", { action: "attach", id: "0".repeat(36) }),
         /Project unavailable/,
       );
-      assert.equal((await read("session", { action: "status" })).selected, row.todo.id);
+      assert.deepEqual(await read("session", { action: "status" }), selected);
       const first = await read("search", { query: "the", limit: 1 });
       assert.ok(first.next_cursor);
       const second = await read("search", { query: "the", cursor: first.next_cursor });
@@ -168,7 +182,11 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
       const page = await read("document", { ...doc, limit: 6 });
       assert.equal(page.body, "Secret");
       const next = { ...doc, offset: page.next_offset };
-      assert.match(await run("document", next), /page\/version changed/);
+      assert.equal(next.offset, 6);
+      assert.match(
+        await run("document", next),
+        /Positive offset requires the returned version.*offset 0.*next_offset/,
+      );
       assert.match(await run("document", { ...next, version: "stale" }), /page\/version changed/);
       assert.match(
         (await read("document", { ...next, version: page.version })).body,
@@ -179,24 +197,68 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
         /Document unavailable/,
       );
       assert.equal((await read("search", { query: "alternate" })).results.length, 0);
+      const { durable: beforeRestartHarness } = await h.harness(ctx);
+      const beforeRestart = await beforeRestartHarness.root(ctx);
+      const beforeExternalEdit = (await beforeRestart.context(ctx)).entries.at(-1)!.id;
+      const agent = await beforeRestart.agent(ctx);
+      const renderInput = {
+        agent,
+        conversationId: beforeRestart.id,
+        read: beforeRestartHarness,
+        env: undefined,
+        shown: Object.fromEntries(h.sections()),
+      };
+      const renderPart = (part: keyof typeof memorySections, input: typeof renderInput) =>
+        agent.sections.find(({ key }) => key === memorySections[part])!.render(input, ctx);
+      assert.equal(await renderPart("identity", renderInput), untagMemory(h, "identity"));
       const refreshed = await saveArtifact(path, row.todo.id, updated.todo.revision, {
         id: brief.id,
         expected_version: updated.documents.find((d) => d.id === brief.id)!.current_version,
         body: "Updated from the CLI core",
       });
-      assert.equal((await read("session", { action: "status" })).selected, row.todo.id);
-      assert.match(h.sections().get("project-memory")!, /Updated from the CLI core/);
+      // Simulate an external commit between native section callbacks in a prepare.
+      // The remaining parts still carry the pins from before that commit.
+      for (const part of ["brief", "catalog"] as const)
+        assert.equal(await renderPart(part, renderInput), untagMemory(h, part));
+      const freshInput = { ...renderInput };
+      assert.equal(await renderPart("identity", freshInput), untagMemory(h, "identity"));
+      const freshBrief = await renderPart("brief", freshInput);
+      const freshCatalog = await renderPart("catalog", freshInput);
+      assert.deepEqual(await read("session", { action: "status" }), {
+        ...selected,
+        revision: refreshed.todo.revision,
+      });
+      assert.match(memoryText(h)!, /Updated from the CLI core/);
+      assert.equal(freshBrief, untagMemory(h, "brief"));
+      assert.equal(freshCatalog, untagMemory(h, "catalog"));
+      const briefAfterEdit = h.sections().get(memorySections.brief)!;
+      const catalogAfterEdit = h.sections().get(memorySections.catalog)!;
+      assert.ok(
+        briefAfterEdit.includes(
+          refreshed.documents.find((d) => d.id === brief.id)!.current_version,
+        ),
+      );
+      assert.ok(catalogAfterEdit.includes(`"revision":${refreshed.todo.revision}`));
+      assert.deepEqual(
+        memoryPatches((await beforeRestart.context(ctx)).entries, beforeExternalEdit),
+        [
+          {
+            [memorySections.brief]: briefAfterEdit,
+            [memorySections.catalog]: catalogAfterEdit,
+          },
+        ],
+      );
       assert.equal(
         (await read("session", { action: "refresh" })).revision,
         refreshed.todo.revision,
       );
-      assert.match(h.sections().get("project-memory")!, /Updated from the CLI core/);
+      assert.match(memoryText(h)!, /Updated from the CLI core/);
       const ask = async (text: string) => {
         h.respond([fauxAssistantMessage([fauxText("ok")])]);
         assert.equal((await h.ask(text, ctx)).status, "done");
-        return h.sections().get("project-memory");
+        return memoryText(h);
       };
-      const section = h.sections().get("project-memory");
+      const section = memoryText(h);
       await h.restart(ctx);
       // A short history makes compact() succeed without writing a summary.
       assert.equal(await ask("Padding ".repeat(13000)), section);
@@ -211,8 +273,11 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
       assert.equal((await write?.wait(ctx))?.status, "done");
       assert.equal((await conversation.context(ctx)).head?.kind, "pi.compaction");
       assert.equal(await ask("Continue"), section);
+      const compacted = await conversation.context(ctx);
+      assert.deepEqual(memoryPatches(compacted.entries, compacted.head!.id), [shownMemory(h)]);
+      assert.deepEqual(Object.keys(shownMemory(h)), Object.values(memorySections));
       const secondary = await durable.createConversation({ ownership: { kind: "ownerless" } }, ctx);
-      h.respond(call());
+      h.respond(call("distill", { action: "inspect" }));
       const reply = await secondary.submit(
         { type: "input", content: "Separate conversation" },
         ctx,
@@ -225,7 +290,7 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
       try {
         other.respond([fauxAssistantMessage([fauxText("ok")])]);
         assert.equal((await other.ask("Unrelated session", ctx)).status, "done");
-        assert.equal(other.sections().get("project-memory"), undefined);
+        assert.equal(memoryText(other), undefined);
         await privacy(false, other.workspace);
         await other.held(thing, (held) => held.depth > 0 && held.granted.has("use"), ctx);
         other.respond(call("session", { action: "status" }));
@@ -233,7 +298,7 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
         assert.match(other.results().at(-1)!.text, /"selected"\s*:\s*null/);
         other.respond(call("session", { action: "attach", id: neighbor.todo.id }));
         assert.equal((await other.ask("Different project", ctx)).status, "done");
-        assert.match(other.sections().get("project-memory")!, /Other owner/);
+        assert.match(memoryText(other)!, /Other owner/);
         assert.equal(await ask("Original session"), section);
         const device = await server.host.root(
           async (c) => (await c.get(OneThing, { kind: ThisDevice.name })).thing.value,
@@ -251,15 +316,15 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
           );
         // Machine access follows the inheriting session, not the parent setting.
         await showDevice(false);
-        other.respond(call());
+        other.respond(call("session", { action: "status" }));
         assert.equal((await other.ask("No inherited machine access", ctx)).status, "done");
         assert.match(other.results().at(-1)!.text, /requires access to This device/);
-        assert.equal(other.sections().get("project-memory"), undefined);
+        assert.equal(memoryText(other), undefined);
         assert.equal(await ask("Sibling still authorized"), section);
         await showDevice(true);
         other.respond(call());
         assert.equal((await other.ask("Machine access restored", ctx)).status, "done");
-        assert.match(other.sections().get("project-memory")!, /Other owner/);
+        assert.match(memoryText(other)!, /Other owner/);
         // Roam's own switch disables inheritance only in this session.
         await server.host.root(
           async (c) => {
@@ -272,7 +337,7 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
         other.respond(call());
         assert.equal((await other.ask("Hidden here", ctx)).status, "done");
         assert.doesNotMatch(other.results().at(-1)!.text, /Synthetic continuity/);
-        assert.equal(other.sections().get("project-memory"), undefined);
+        assert.equal(memoryText(other), undefined);
         assert.equal(await ask("Still enabled here"), section);
 
         // A session admin may opt in locally without being Pi's owner. A fresh
@@ -328,7 +393,7 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
           { principal },
         );
         assert.equal((await read("project", { query: "continuity" })).items.length, 2);
-        assert.equal(h.sections().get("project-memory"), section);
+        assert.equal(memoryText(h), section);
         await server.host.root(
           async (c) => {
             const here = await c.get(Workspace, { workspace });
@@ -349,6 +414,65 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
         (await read("session", { action: "refresh" })).revision,
         refreshed.todo.revision,
       );
+      const largeBrief =
+        "Keep this current decision.\n## Document index\n" + "🧪".repeat(23_000) + "\n";
+      const sourceBrief = "Source rationale.\n" + "留".repeat(3_000) + "\n";
+      const enlarged = await saveArtifact(path, row.todo.id, refreshed.todo.revision, {
+        id: brief.id,
+        expected_version: refreshed.documents.find((d) => d.id === brief.id)!.current_version,
+        body: largeBrief,
+      });
+      await saveArtifact(path, neighbor.todo.id, neighbor.todo.revision, {
+        id: neighbor.documents[0]!.id,
+        expected_version: neighbor.documents[0]!.current_version,
+        body: sourceBrief,
+      });
+      writeReference(
+        path,
+        {
+          action: "reference_add",
+          project_id: row.todo.id,
+          expected_revision: enlarged.todo.revision,
+          reference: {
+            kind: "project-grounding",
+            source_project_id: neighbor.todo.id,
+            reason: "Keep the direct source qualified",
+          },
+          key: "review-fixture",
+        },
+        { session_id: "review-fixture", approval_evidence: "Synthetic grounding fixture" },
+      );
+      const beforeReview = await orientationBundle(path, row.todo.id);
+      await ask("Read the updated orientation");
+      const identity = untagMemory(h, "identity");
+      const selectedBrief = untagMemory(h, "brief");
+      const [catalog, note] = untagMemory(h, "catalog").split(
+        "\n\n## Context maintenance review\n\n",
+      );
+      const renderedChars =
+        identity.length -
+        identity.indexOf("# Context brief") +
+        selectedBrief.length +
+        catalog.length;
+      assert.ok(note, "large orientations get a review cue");
+      assert.ok(renderedChars >= 48_000);
+      assert.ok(selectedBrief.includes("```text\n" + largeBrief + "```"));
+      assert.ok(catalog.includes(sourceBrief));
+      assert.doesNotMatch(memoryText(h)!, /Secret topic wording/);
+      // The same heading in the stored Brief cannot split the catalog.
+      const index = catalog.slice(
+        catalog.indexOf("## Document index"),
+        catalog.indexOf("\n\n## Direct-source grounding"),
+      );
+      assert.ok(index.includes(descriptor.version));
+      assert.ok(
+        note.startsWith(
+          `Orientation before this note: ${renderedChars} characters. Selected Brief body: ${largeBrief.length}; document index: ${index.length}; direct-source Brief bodies: ${sourceBrief.length}.`,
+        ),
+      );
+      assert.match(note, /Topic bodies are available on demand/);
+      assert.match(note, /Ask before cleanup/);
+      assert.deepEqual(await orientationBundle(path, row.todo.id), beforeReview);
       // Overlap two changes. A busy call must not silently overwrite the selection
       // that won; if both run in sequence, both must advance the generation.
       h.respond(
@@ -373,15 +497,39 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
       const final = await read("session", { action: "status" });
       assert.equal(final.generation, selected.generation + committed.size);
       assert.equal(final.selected, committed.get(final.generation));
+      await read("session", { action: "attach", id: neighbor.todo.id });
+      assert.equal(Object.keys(shownMemory(h)).length, 3);
+      for (const value of Object.values(shownMemory(h))) {
+        assert.ok(value.includes(`"selected":"${neighbor.todo.id}"`));
+        assert.ok(!value.includes(row.todo.id));
+      }
+      assert.doesNotMatch(memoryText(h)!, /Keep this current decision|Design notes/);
       await read("session", attach);
       const detached = await read("session", { action: "detach" });
       assert.equal(detached.selected, null);
-      assert.equal(h.sections().get("project-memory"), undefined);
+      assert.equal(memoryText(h), undefined);
       assert.match(await run("document", doc), /Attach a project first/);
-      await read("session", attach);
+      const beforeMissing = await read("session", attach);
+      assert.equal(Object.keys(shownMemory(h)).length, 3);
+      const beforeStoreLoss = (await conversation.context(ctx)).entries.at(-1)!.id;
       rmSync(path);
+      const missing = await run("session", { action: "status" });
+      assert.match(missing, /Project unavailable/);
+      assert.doesNotMatch(missing, /roam-fixture\.sqlite/);
       assert.match(await run("session", { action: "refresh" }), /Project unavailable/);
-      assert.match(h.sections().get("project-memory")!, /unavailable/);
+      assert.match(memoryText(h)!, /unavailable/);
+      assert.deepEqual(Object.keys(shownMemory(h)), [memorySections.identity]);
+      assert.deepEqual(memoryPatches((await conversation.context(ctx)).entries, beforeStoreLoss), [
+        {
+          [memorySections.identity]: h.sections().get(memorySections.identity)!,
+          [memorySections.brief]: null,
+          [memorySections.catalog]: null,
+        },
+      ]);
+      const detachedWithoutStore = { selected: null, generation: beforeMissing.generation + 1 };
+      assert.deepEqual(await read("session", { action: "detach" }), detachedWithoutStore);
+      assert.deepEqual(await read("session", { action: "status" }), detachedWithoutStore);
+      assert.equal(memoryText(h), undefined);
       assert.equal(existsSync(path), false);
       const invalid = new DatabaseSync(path);
       invalid.exec("PRAGMA user_version=99");

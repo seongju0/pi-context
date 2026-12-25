@@ -128,6 +128,34 @@ const knowledgeFieldsSchema = obj({
   sources: { type: "array", items: sourceSchema(false), maxItems: 100 },
 });
 
+const distillPin = { artifact_id: id, expected_version: str(256) };
+const distillChanges: JsonSchema = {
+  type: "array",
+  minItems: 1,
+  maxItems: 12,
+  items: {
+    anyOf: [
+      obj({ action: enumOf(["replace_brief"]), ...distillPin, body: str(100000) }, [
+        "action",
+        "artifact_id",
+        "expected_version",
+        "body",
+      ]),
+      obj({ action: enumOf(["shorten_description"]), ...distillPin, description: str(1000) }, [
+        "action",
+        "artifact_id",
+        "expected_version",
+        "description",
+      ]),
+      obj({ action: enumOf(["on_demand"]), ...distillPin }, [
+        "action",
+        "artifact_id",
+        "expected_version",
+      ]),
+    ],
+  },
+};
+
 export const toolSchemas = {
   context_session: obj(
     {
@@ -249,7 +277,7 @@ export const toolSchemas = {
 
   context_document: obj(
     {
-      action: enumOf(["read", "save", "set_context_state"]),
+      action: enumOf(["read", "inspect", "preview", "save", "set_context_state"]),
       tool: enumOf(["context_document"]),
       id,
       revision,
@@ -276,11 +304,12 @@ export const toolSchemas = {
       limit: { type: "integer", minimum: 1, maximum: PAGE_CHARS },
       expected_version: str(),
       reason: str(),
+      changes: distillChanges,
       hide: { type: "array", items: id, maxItems: 200, uniqueItems: true },
       restore: { type: "array", items: id, maxItems: 200, uniqueItems: true },
       retire: { type: "array", items: id, maxItems: 200, uniqueItems: true },
     },
-    ["action", "id"],
+    ["action"],
   ),
 } as const;
 

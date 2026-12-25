@@ -1,14 +1,19 @@
 import type { DatabaseSync } from "node:sqlite";
 import { agentTool, type Static } from "@earendil-works/pi-roam/v1";
 import { artifactPageInRead, artifactLinesInRead } from "../core/projects/artifacts.ts";
-import { renderOrientationMarkdown } from "../core/projects/brief.ts";
+import {
+  renderCompactOrientation,
+  renderCompactSections,
+  type OrientationPresentation,
+} from "../core/projects/orientation-presentation.ts";
 import { searchInRead } from "../core/projects/project-search.ts";
 import { search } from "../core/projects/search.ts";
-import { orientationInRead } from "../core/projects/session.ts";
+import { orientationInRead, type OrientationBundle } from "../core/projects/session.ts";
 import { configuredRoot } from "../core/projects/storage.ts";
 import { readRows, withExistingRead } from "../core/shared/database.ts";
 import { cursorPage } from "../core/shared/retrieval.ts";
 import { Memory, type Characters, type Lines, type Project, type Search } from "./contract.ts";
+import { roamSections } from "./prompt-format.ts";
 
 export function storePath() {
   const path = configuredRoot();
@@ -55,19 +60,47 @@ export function discover(input: Static<typeof Project>, signal?: AbortSignal) {
 export function orientation(project: string, signal?: AbortSignal) {
   return read(signal, (db, root) => orientationInRead(db, root, project));
 }
+const documentTool = agentTool(Memory.name, "document");
+const onDemandWarning =
+  "Hiding removes the topic from the active index and ordinary Roam search here and in referencing projects.";
+const roamOrientationPresentation: OrientationPresentation = {
+  omitDirectory: true,
+  inlineDocumentRead: (read, selected) =>
+    read.id === selected
+      ? {
+          read: {
+            tool: documentTool,
+            input: { id: read.artifact_id, version: read.expected_version },
+          },
+        }
+      : {},
+  documentRead: { tool: documentTool, input_fields: { id: "artifact_id", version: "version" } },
+  documentReadGuidance:
+    "To read a selected-owner document, use document_read.tool with input_fields mapping each argument to its descriptor field. This mapping does not apply to foreign documents.",
+  reviewGuidance:
+    "Review once when relevant to the work, not on every turn. Use distill to inspect, then read pinned evidence via document/search. Propose exact before/after lessons with rationale, scope and uncertainty. Hiding removes a topic from the active index and ordinary Roam search here and in referencing projects. Keep its full artifact ID in the discoverable Brief before hiding; a recorded version is provenance and can go stale. Preview and show estimated savings for this orientation only. Ask before cleanup: require explicit approval of the specific changes. Size or age alone is not a reason to cut. Only then use maintain if allowed, with fresh pins and receipts/readback. Stop on drift or a partial save.",
+  onDemandWarning,
+  excludedFromEstimate: "worker guidance",
+};
+
+export function renderRoamOrientation(bundle: OrientationBundle) {
+  return renderCompactOrientation(bundle, roamOrientationPresentation);
+}
 export function prompt(project: string, signal?: AbortSignal) {
-  return renderOrientationMarkdown(orientation(project, signal), {
-    omitDirectory: true,
-    // CLI descriptors use the owner ID as `id`. Roam takes the artifact ID
-    // and cannot open a direct source without switching the attachment.
-    readHint: ({ id, artifact_id, expected_version }) =>
-      id === project
-        ? {
-            tool: agentTool(Memory.name, "document"),
-            input: { id: artifact_id, version: expected_version },
-          }
-        : undefined,
-  });
+  return renderRoamOrientation(orientation(project, signal)).text;
+}
+
+export const roamSectionPresentation = { ...roamOrientationPresentation, sections: roamSections };
+
+export function renderRoamSections(bundle: OrientationBundle) {
+  return renderCompactSections(bundle, roamSectionPresentation);
+}
+
+export function promptSections(project: string, signal?: AbortSignal) {
+  const {
+    sections: [identity, brief, catalog],
+  } = renderRoamSections(orientation(project, signal));
+  return { identity, brief, catalog };
 }
 export function documentPage(
   project: string,

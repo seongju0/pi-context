@@ -18,6 +18,11 @@ Use existing native evidence, not new tracking. Keep discovery metadata-only; re
 2. State the intended roots and evidence boundary. Ask when access, sensitive-source restrictions or the intended cohort is unclear. A source path, saved attachment or this skill is not permission to read unrelated content. Stop/report sandbox denials; do not bypass them or broaden roots silently.
 3. Resolve the **physical** directory containing this skill before locating `../../src/usage/cli.ts`. Node.js 26+ and the intact pi-context checkout are required. Read [the helper guide](../../src/usage/README.md) before invoking it for command options, budgets and source-reference fields. Never resolve the helper against the user's cwd or a skill symlink's apparent parent.
 
+## Choose the native workflow
+
+- **Roam:** When given an authorized exact SQLite path, native conversation ID, and project UUID, use `roam` in the [helper guide](../../src/usage/README.md#roam-analyze-one-selected-conversation). Start with the summary and page the structural timeline at the returned upper entry ID. Compare recorded boundaries, complete matching memory observations and conversation-level call outcomes. A section patch is not a complete load; missing evidence is unknown. Do not discover stores, use `read`, or infer behavior from these patterns alone. Report the pinned scope, review candidates and gaps, then stop.
+- **Pi CLI:** Use the discovery, analysis, and selected evidence workflow below.
+
 ## Discover, then choose evidence
 
 Run the read-only helper's `discover` command with `--host pi`, a project UUID and authorized roots containing v3 JSONL journals or immediate cwd directories.

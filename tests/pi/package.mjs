@@ -78,7 +78,7 @@ try {
   assert.equal(await realpath(loadedFromAdapter.extensions[0].path), expectedEntry);
   const extension = loadedFromAdapter.extensions[0];
   assert.deepEqual([...extension.tools.keys()].sort(), expectedTools);
-  const { projectSetupGuidance, projectReceiptGuidance } =
+  const { memoryGuidance, projectSetupGuidance, projectReceiptGuidance } =
     await import("../../src/core/shared/guidance.ts");
   const projectTool = extension.tools.get("context_project").definition;
   assert.ok(
@@ -621,6 +621,13 @@ try {
     request.display,
     request.details,
   );
+  const beforeCompaction = await emitBoundary("context", {
+    messages: journal.buildSessionContext().messages,
+  });
+  const deliveredRequest = beforeCompaction.messages.find(
+    (entry) => entry.customType === "context-preservation-request-v1",
+  );
+  assert.equal(deliveredRequest.content, request.content);
   const preparation = {
     messagesToSummarize: [
       { role: "user", content: "Consequential draft direction remains unapproved", timestamp: 1 },
@@ -648,10 +655,20 @@ try {
     (entry) => entry.customType === "context-brief-v1",
   );
   assert.match(reconciled.content, /Compaction reconciliation pending/);
-  for (const text of [request.content, reconciled.content]) {
+  for (const text of [rendered.content, deliveredRequest.content, reconciled.content]) {
+    assert.ok(text.includes(memoryGuidance), "deliver the shared topic maintenance guidance");
+  }
+  assert.match(rendered.content, /enduring decision or question, not by phase or session/);
+  assert.match(
+    rendered.content,
+    /check the index for a likely owner and read relevant pinned evidence/,
+  );
+  assert.match(rendered.content, /update or relabel stale wording in place/);
+  assert.match(rendered.content, /Ask for explicit approval before reorganizing existing material/);
+  for (const text of [deliveredRequest.content, reconciled.content]) {
     assert.match(text, /Remember what changes decisions/);
     assert.match(text, /before it knows what to look for/);
-    assert.match(text, /Compare scope and dates before merging/);
+    assert.match(text, /Compare scope and dates before treating claims as equivalent/);
     assert.match(text, /If your assignment forbids Context mutation/);
     assert.match(text, /report unsaved findings/);
     assert.match(text, /needs_approval, which writes a question/);

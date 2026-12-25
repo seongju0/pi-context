@@ -14,6 +14,8 @@ The Roam plugin is on by default after installation. To grant access, add **Proj
 2. **Follow the reasoning.** Open a topic for the decision, alternatives and evidence. Search when you don’t know where to look.
 3. **Update what changed.** Keep decisions, constraints and open questions current. Leave routine activity in Git and the conversation.
 
+If a new test narrows the retry rule, update the retry topic with the new limit, why it changed and a pointer to the earlier evidence. Correct the Brief if it repeats the old rule. Don’t create a separate “QA follow-up” topic for the same decision.
+
 The agent chooses what to save. Context doesn’t record every turn, and a saved decision doesn’t grant permission to act.
 
 ## Architecture
@@ -40,7 +42,7 @@ The [core](src/core/README.md) validates changes and keeps revision history. Aft
 | `context_session`   | Check the current attachment, attach, refresh, reconcile or detach.               |
 | `context_recap`     | Answer “Where did we leave off?” using saved sources and recent conversation.     |
 | `context_search`    | Find passages in project memory or discover matching projects and knowledge.      |
-| `context_document`  | Read or update the Brief and topics.                                              |
+| `context_document`  | Read or update the Brief and topics, or preview memory cleanup without writes.    |
 | `context_knowledge` | Read and explicitly maintain reusable knowledge outside any one project.          |
 | `context_link`      | Connect related projects and knowledge, or specify which sources a project loads. |
 

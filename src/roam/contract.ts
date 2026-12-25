@@ -184,7 +184,7 @@ export const Receipt = obj({
   context_refreshed: opt(bool()),
 });
 const Consent = obj({ allowMaintenance: lit(true) });
-export const Memory = MemoryV1.evolve(
+export const MemoryV2 = MemoryV1.evolve(
   (e) =>
     e
       .addState("approved", bool())
@@ -206,6 +206,92 @@ export const Memory = MemoryV1.evolve(
       })
       .addTick("upgrade", { label: messages.message("upgrade"), gives: ["approved", "confirm"] }),
   { input: Consent, for: { upgrade: "people" }, atLeast: { upgrade: admin } },
+);
+
+const pin = { artifact_id: id, expected_version: str({ min: 1, max: 256 }) };
+export const Distill = union([
+  obj({ action: lit("inspect") }),
+  obj({
+    action: lit("preview"),
+    ...target,
+    changes: arr(
+      union([
+        obj({ action: lit("replace_brief"), ...pin, body: str({ min: 1, max: 100000 }) }),
+        obj({
+          action: lit("shorten_description"),
+          ...pin,
+          description: str({ min: 1, max: 1000 }),
+        }),
+        obj({ action: lit("on_demand"), ...pin }),
+      ]),
+      { min: 1, max: 12 },
+    ),
+  }),
+]);
+const Footprint = obj({
+  orientation_chars: int(),
+  review_cue_chars: int(),
+  total_chars: int(),
+  brief_body_chars: int(),
+  document_index_chars: int(),
+  direct_source_brief_body_chars: int(),
+});
+export const DistillResult = union([
+  obj({
+    action: lit("inspect"),
+    ...target,
+    title: str(),
+    footprint: Footprint,
+    brief: obj(pin),
+    optional_topics: arr(obj({ ...pin, title: str(), index_chars: int() })),
+    optional_topic_count: int(),
+    protected_index_entries: obj({ required_owner: int(), external: int(), archive: int() }),
+  }),
+  obj({
+    action: lit("preview"),
+    ...target,
+    before: Footprint,
+    after: Footprint,
+    savings_chars: int(),
+    estimate_limits: str(),
+  }),
+]);
+
+const MemoryV3 = MemoryV2.evolve((e) =>
+  e.addMethod("distill", obj({ project: id, input: Distill }), DistillResult).changeTick("use", {
+    gives: [
+      "project",
+      "revision",
+      "document",
+      "search",
+      "prompt",
+      "approved",
+      "lines",
+      "maintain",
+      "distill",
+    ],
+  }),
+);
+
+const PromptSections = union([
+  obj({ identity: str(), brief: str(), catalog: str() }),
+  obj({ warning: str() }),
+]);
+export const Memory = MemoryV3.evolve((e) =>
+  e.addMethod("promptSections", obj({ project: id }), PromptSections).changeTick("use", {
+    gives: [
+      "project",
+      "revision",
+      "document",
+      "search",
+      "prompt",
+      "approved",
+      "lines",
+      "maintain",
+      "distill",
+      "promptSections",
+    ],
+  }),
 );
 
 export const Document = union([Characters, Lines]);

@@ -13,9 +13,19 @@ import {
 import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { thingServer, Things, OneThing } from "@earendil-works/pi-roam/v1/server";
 import { machineAnswer, machineAvailable } from "@earendil-works/pi-roam/v1/server/environments";
-import { documentLines, discover, documentPage, orientation, passages, prompt } from "./reads.ts";
+import {
+  documentLines,
+  discover,
+  documentPage,
+  orientation,
+  passages,
+  prompt,
+  promptSections,
+  roamSectionPresentation,
+} from "./reads.ts";
 import { memory } from "../../plugin.ts";
 import { maintain } from "./writes.ts";
+import { distill, DistillInputError } from "../core/projects/distill.ts";
 import { Memory } from "./contract.ts";
 
 // The store lives on This device, not necessarily the conversation's working machine.
@@ -29,6 +39,8 @@ async function localAccess(workspace: WorkspaceId, caller: Caller, ctx: Ctx<PiRo
     throw forbidden("Project memory requires access to This device.");
   ctx.abortSignal?.throwIfAborted();
 }
+
+const promptUnavailable = "Project memory unavailable. Do not rely on an older snapshot.";
 
 // Storage errors can include private paths.
 function checked<T>(load: () => T, message: string) {
@@ -81,6 +93,20 @@ export default defineFacet((host) => {
             "Cannot read lines. Check range and document version.",
           );
         },
+        distill: async ({ project, input }, ctx) => {
+          await authorize(ctx, "use");
+          if (caller.kind !== "agent") throw forbidden("Project memory unavailable");
+          const bundle = checked(
+            () => orientation(project, ctx.abortSignal),
+            "Cannot inspect project memory. Check the attachment and store.",
+          );
+          try {
+            return distill(bundle, input, roamSectionPresentation);
+          } catch (error) {
+            if (error instanceof DistillInputError) throw invalid("args", error.message);
+            throw error;
+          }
+        },
         maintain: async (input, ctx) => {
           await authorize(ctx, "use");
           if (caller.kind !== "agent" || !consent.value.value.approved)
@@ -104,6 +130,11 @@ export default defineFacet((host) => {
         },
         document: async ({ project, input }, ctx) => {
           await localAccess(workspace, caller, ctx);
+          if ((input.offset ?? 0) > 0 && !input.version)
+            throw invalid(
+              "args",
+              "Positive offset requires the returned version. Read from offset 0 to get a version and use it with next_offset as offset.",
+            );
           return checked(
             () => documentPage(project, input, ctx.abortSignal),
             "Document unavailable or page/version changed. Restart with the current document ID.",
@@ -121,7 +152,15 @@ export default defineFacet((host) => {
           try {
             return prompt(project, ctx.abortSignal);
           } catch {
-            return "Project memory unavailable. Do not rely on an older snapshot.";
+            return promptUnavailable;
+          }
+        },
+        promptSections: async ({ project }, ctx) => {
+          await authorize(ctx, "use");
+          try {
+            return promptSections(project, ctx.abortSignal);
+          } catch {
+            return { warning: promptUnavailable };
           }
         },
       };

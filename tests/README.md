@@ -13,7 +13,7 @@ npm run check     # lint, formatting, typecheck, then available suites
 npm test          # core + usage + Pi when the Pi SDK is available
 npm run test:core # real SQLite library/storage scenarios
 npm run test:pi   # Pi SDK discovery, tools, lifecycle, scoped-reader and skill-loading scenarios
-npm run test:usage # real read-only CLI over synthetic Pi native files
+npm run test:usage # real read-only CLI over synthetic Pi and Roam native stores
 ```
 
 The runner finds a globally installed `@earendil-works/pi-coding-agent` or accepts its absolute package directory in `PI_TEST_PACKAGE_ROOT`:
@@ -37,6 +37,7 @@ Tests create disposable stores, session files, and transcripts under temporary d
 Extend the Pi SDK journeys for schema4/Project5 and orientation model 3:
 
 - Check exact Brief text beyond 45,000 characters, reusable read targets, strict pins and receipt parity.
+- The CLI SDK and Roam Code Mode exercise the same synthetic distillation fixture. Reconstruct pinned reads, compare protected counts and estimated versus applied footprints, and check stale proposals, retained data and current views. Inspect Roam's actual native transcript for no patch on unchanged memory, catalog-only updates on topic saves, Brief changes and complete post-compaction baselines. No live model is involved.
 - Cover outcome consent, exact replay at the question cap, stale or retired calls without UI, old journal refresh and current-only grants.
 - Distinguish legacy envelopes from current source attribution and unknown usage from zero. Seed imported data directly in synthetic schema 4 stores. Exercise current readers against read-only archives, historical version tokens and retained bytes.
 
@@ -51,7 +52,7 @@ Extend the Pi SDK journeys for schema4/Project5 and orientation model 3:
 | Pi tools, approvals, journal projection and lifecycle                      | `pi/projects.mjs`  | Real SDK loader/argument validation, extension handlers, library, and SQLite |
 | Offline usage discovery, native accounting, pins and selected field pages  | `usage.mjs`        | Real CLI subprocesses and disposable synthetic Pi files, no live sources     |
 
-The usage suite needs no installed Pi SDK. Run it directly with `node tests/usage.mjs`, through `npm run test:usage`, or with `node tests/run.mjs --usage`. Its scenarios preserve source bytes/trees and cover shared scan/output budgets, privacy-safe diagnostics, branches/windows, explicit copied ancestry, direct/nested usage and whitelisted field reads. Skill-loader checks establish packaging/path discovery, not automatic model activation; no live source crawl or paid model trial is part of these tests.
+The usage suite needs no installed Pi SDK. Run `npm run test:usage` or `node tests/run.mjs --usage`. `tests/usage.mjs` covers Pi pins, bounds, branches/windows, ancestry, calls and selected field reads. `tests/usage-roam.mjs` covers one conversation and pinned pages, repeated compaction heads, host-recorded nested calls, and read-only WAL/SHM with synthetic SQLite. Skill-loader checks establish packaging/path discovery, not automatic model activation; no live source crawl or paid model trial is part of these tests.
 
 These suites own different boundaries. Do not repeat every domain permutation through the Pi adapter.
 

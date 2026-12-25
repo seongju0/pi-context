@@ -1,4 +1,5 @@
-import { renderOrientationMarkdown } from "../core/projects/brief.ts";
+import { renderCompactOrientation } from "../core/projects/orientation-presentation.ts";
+import { piOrientationPresentation } from "./orientation.ts";
 import type { OrientationBundle } from "../core/projects/session.ts";
 import { contextType, type ContextNote } from "./context.ts";
 
@@ -52,5 +53,8 @@ export function modelBoundary(note: ContextNote): ContextNote {
   if (!bundle) throw new Error("Cannot render marked project context: invalid saved orientation");
   const marker = markerPattern.exec(note.content)!;
   const prefix = note.content.slice(0, marker.index + marker[0].length);
-  return { ...note, content: prefix + renderOrientationMarkdown(bundle) };
+  return {
+    ...note,
+    content: prefix + renderCompactOrientation(bundle, piOrientationPresentation).text,
+  };
 }
