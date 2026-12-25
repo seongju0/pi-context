@@ -1,5 +1,7 @@
 # pi-context
 
+<!-- Keep this overview focused on using pi-context. Put technical details in the relevant guide and change history in Git. Include examples only when they clarify a choice or prevent a mistake. -->
+
 **Start a new session without starting over.** pi-context gives Pi a shared memory of your project across sessions and worktrees.
 
 A new agent can see where the work stands, what you’ve tried and why you chose this approach. That understanding stays available even after repeated conversation compactions.
@@ -14,9 +16,7 @@ The Roam plugin is on by default after installation. To grant access, add **Proj
 2. **Follow the reasoning.** Open a topic for the decision, alternatives and evidence. Search when you don’t know where to look.
 3. **Update what changed.** Keep decisions, constraints and open questions current. Leave routine activity in Git and the conversation.
 
-If a new test narrows the retry rule, update the retry topic with the new limit, why it changed and a pointer to the earlier evidence. Correct the Brief if it repeats the old rule. Don’t create a separate “QA follow-up” topic for the same decision.
-
-The agent chooses what to save. Context doesn’t record every turn, and a saved decision doesn’t grant permission to act.
+The agent saves selected project notes, not every message. A saved decision doesn’t give the agent permission to act.
 
 ## Architecture
 
@@ -45,7 +45,5 @@ The [core](src/core/README.md) validates changes and keeps revision history. Aft
 | `context_document`  | Read or update the Brief and topics, or preview memory cleanup without writes.    |
 | `context_knowledge` | Read and explicitly maintain reusable knowledge outside any one project.          |
 | `context_link`      | Connect related projects and knowledge, or specify which sources a project loads. |
-
-For example, `context_search` with `query: "caching"` finds matching passages across projects. Add `selector` to narrow the search to one project and its direct sources, or `scope: "all"` for one hit per project or knowledge entry.
 
 [Core and storage](src/core/README.md) · [Usage analysis](src/usage/README.md) · [Tests](tests/README.md)

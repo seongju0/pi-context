@@ -26,7 +26,7 @@ Candidates distinguish original selection, saved brief/source metadata, explicit
 ```sh
 node "$CONTEXT_ROOT/src/usage/cli.ts" analyze \
   --project "$PROJECT_UUID" --source "$SOURCE_REF_JSON" \
-  --since '2026-11-01T00:00:00Z' --until '2026-12-01T00:00:00Z' \
+  --since "$START_ISO" --until "$END_ISO" \
   --event-offset 0 --limit 50
 ```
 
@@ -70,13 +70,13 @@ Supported Pi text is user/assistant/toolResult text and compaction/branch-summar
 
 ```sh
 node "$CONTEXT_ROOT/src/usage/cli.ts" roam \
-  --store "$AUTHORIZED_ROAM_STORE" --conversation 1 --through 5540 \
+  --store "$AUTHORIZED_ROAM_STORE" --conversation "$CONVERSATION_ID" \
   --project "$PROJECT_UUID" --limit 50
 ```
 
 Use an explicitly authorized physical, absolute `.sqlite` path and one native numeric conversation ID. No discovery, branch/parent traversal, Context database access, or separate `read` mode for Roam. The reader targets the Roam 1.10 Durable entries table, conversation/ID index and v1 record envelopes. It rejects unknown schemas, malformed selected records and input budget overruns rather than interpreting an incomplete query as complete. It does not validate the entirety of the store.
 
-- **Snapshot.** One SQLite read-only transaction observes direct rows of that conversation in entry ID order. `--through` is an inclusive upper bound; without it, use the highest entry in that transaction. Follow `next_event_offset` with `--event-offset` and use the returned `snapshot.through_entry_id` as `--through` to exclude later appends between pages. `snapshot.first_entry_id` and `snapshot.through_entry_id` are the actual bounds; gaps between IDs are normal. This is a logical upper bound, not a content hash or a guarantee against rewrites, pruning, or replacement between runs. Summaries cover the whole prefix; don't sum them across pages.
+- **Snapshot.** One SQLite read-only transaction observes direct rows of that conversation in entry ID order. The first run uses the highest entry in that transaction. `--through` sets an inclusive upper bound. Follow `next_event_offset` with `--event-offset` and use the returned `snapshot.through_entry_id` as `--through` to exclude later appends between pages. `snapshot.first_entry_id` and `snapshot.through_entry_id` are the actual bounds; gaps between IDs are normal. This is a logical upper bound, not a content hash or a guarantee against rewrites, pruning, or replacement between runs. Summaries cover the whole prefix; don't sum them across pages.
 - **Evidence.** Segment 0 precedes the first observed boundary. Each `pi.compaction` increments `segment`, even when its `head` repeats; each `pi.reset` also starts a new segment and counts separately from compactions. The summary distinguishes compaction records and distinct known compaction heads. Head IDs are returned only when they are rows in the same selected prefix. These are recorded boundaries, not the model's retained context or actual recovery. Human inputs are person-authored native harness inputs, including drawn inputs from plugin surfaces; they are not a task count.
 - **Project memory.** Exact generated model 3 Owner metadata must match the requested UUID. A matching legacy `project-memory` monolith or a record containing all three same-owner sections (`project-memory`, `project-memory-brief`, `project-memory-catalog`) counts as `matched`. A matching partial update is `section_patch`, not a complete load or part of the first/last complete observations. `section_chars` sums only recorded matching text (UTF-16 units, including wrappers and any maintenance guidance). The owner revision comes from the legacy monolith or the catalog; a Brief-only or identity-only patch carries no project revision. Unrecognized renderings and conflicting owners stay unknown.
 - **Boundaries and omissions.** The first system entry after a known local compaction or reset is a full baseline (`baseline: true`). If it omits all memory sections, report `baseline_absent`; outside an observed baseline, report `not_recorded`. This scan does not replay earlier or parent history to fill gaps in a patch. Recorded nulls clear the named sections. None of these signals explains why a section is absent or proves detach, a fresh load, model exposure, or use.

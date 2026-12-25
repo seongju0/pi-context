@@ -29,15 +29,15 @@ Project5 replaces the old `current_state`, evidence, decisions, references, next
 
 These version numbers describe different contracts, not successive names for one format:
 
-| Boundary           | Current contract                                                                 | Compatibility / adoption                                                                                                                                                                                                                |
-| ------------------ | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Executable tools   | API6: the [seven advertised tools](../../README.md#tools-available-to-the-agent) | Old names/actions are not aliases; hard-coded callers must update. The catalog cutover preserves IDs, opaque version tokens, history, fixed worker grants and current `context-*` journal labels; it does not itself migrate the store. |
-| Persistent store   | SQLite schema4 / Project5 (`user_version=4`, store `context_model=5`)            | Only the current schema is supported. Unsupported stores are rejected, never upgraded automatically.                                                                                                                                    |
-| Loaded orientation | `context_model:3`                                                                | Brief/index/one-hop grounding envelope described [below](#read-load-and-edit); distinct from the store's `context_model` marker.                                                                                                        |
+| Boundary           | Current contract                                                      | Compatibility / adoption                                                                                                         |
+| ------------------ | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Executable tools   | API6: the [seven advertised tools](../../README.md#pi-cli-tools)      | Old names/actions are not aliases; hard-coded callers must update.                                                               |
+| Persistent store   | SQLite schema4 / Project5 (`user_version=4`, store `context_model=5`) | Only the current schema is supported. Unsupported stores are rejected, never upgraded automatically.                             |
+| Loaded orientation | `context_model:3`                                                     | Brief/index/one-hop grounding envelope described [below](#read-load-and-edit); distinct from the store's `context_model` marker. |
 
 **Project type:** Omit `type` or use `project` for create and search. Both reject `simple`; historical `legacy.type` is provenance, not a filter. Core callers should drop `move`, `prepareMove`, `MoveInput` and `updated_parent`. Use explicit links for relationships. List and search retain nullable parent fields.
 
-Editing or installing this checkout does not activate a host or prove live adoption. Coordinate client reload/reconnect and fresh orientation separately. Pi refreshes older marked boundaries to API6 through its normal restore/request path; callers that used top-level `todo` or `documents` from writes must switch to flat receipt fields or explicit reads. There is no legacy write response mode. See [older stores](#older-stores) for compatibility and [Pi session recovery](../pi/README.md#resume-sessions-after-the-label-cleanup) for retired journal labels.
+Editing or installing this checkout does not activate a host or prove live adoption. Coordinate client reload/reconnect and fresh orientation separately. Pi refreshes older marked boundaries to API6 through its normal restore/request path; callers that used top-level `todo` or `documents` from writes must switch to flat receipt fields or explicit reads. There is no legacy write response mode. See [older stores](#older-stores) for compatibility and [Pi session recovery](../pi/README.md#recover-an-older-session) for retired journal labels.
 
 ## SQLite schema4 / Project5 invariants
 
@@ -85,51 +85,25 @@ In Pi CLI, pass a descriptor's `read` object as-is to `context_document` when pr
 
 ### Chaining confirmed document saves
 
-For two already-read fictional documents A and B under one owner, carry the returned **owner revision** forward while keeping each document's **own opaque pin**. This is caller pseudocode, not a batching API:
+When editing several documents, use the project revision from the last confirmed save with the next document’s own `expected_version`. Never infer a revision from a filename.
 
-```text
-catalog = context_project(read, selector=owner)
-R = catalog.todo.revision
-A, B = select the matching document descriptors from catalog.documents
-pinA, pinB = A.version, B.version
-read A and B at pinA/pinB, covering the rule and relevant qualifiers
-read consequential source lines at those pins to obtain A's and B's hash anchors
-receiptA = compact JSON from context_document(
-  save, id=owner, revision=R, artifact_id=A.artifact_id, expected_version=pinA,
-  body_edits=A's anchored changes)
-require receiptA.saved; R1 = receiptA.revision
-receiptB = compact JSON from context_document(
-  save, id=owner, revision=R1, artifact_id=B.artifact_id, expected_version=pinB,
-  body_edits=B's own anchored changes)
-require receiptB.saved
-read back consequential changed excerpts of A/B at their returned/current pins
-```
-
-Use the receipt fields directly in Pi structured results. To check A, read with `id: owner`, `artifact_id: A.artifact_id` and `expected_version: receiptA.version`. Never infer revisions from filenames or use A's pin for B.
-
-| Situation                            | Next step                                                                                                                   |
-| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| A confirmed, B's pin known, no drift | Carry A's owner revision forward. Keep B's own pin.                                                                         |
-| B rejects after A succeeds           | A stays saved. Inspect current sources; don't replay A.                                                                     |
-| Drift or uncertain result            | Check the catalog and affected bodies before retrying.                                                                      |
-| Both confirmed                       | Read back the changed excerpts, including scope, exceptions and approval limits. A receipt proves persistence, not meaning. |
+If a later save fails, earlier saves still stand. Check the catalog and affected documents before retrying. Read back the changed passages to verify the meaning, including exceptions and approval limits.
 
 ### Questions, search and topic visibility
 
-- Question-only `context_project action=read_question` retains bounded revision-pinned reads.
-  Use `context_project search` to locate a project by title or outcome. Use `context_search` for literal content matches:
+Use `context_project search` to find projects by title or outcome. Use `context_project read_question` for a revision-pinned question and `context_search` for literal content matches.
 
-| Scope               | Default results                                               | Example question                              |
-| ------------------- | ------------------------------------------------------------- | --------------------------------------------- |
-| `project` (default) | `passages`: separate matching fields, questions and documents | Where did we discuss embargoes?               |
-| `knowledge`         | `entities`: one best hit per library entry                    | Which reusable policies mention embargoes?    |
-| `all`               | `entities`: one best hit per project or entry                 | Which projects or policies mention embargoes? |
+| Scope               | Default results                                               |
+| ------------------- | ------------------------------------------------------------- |
+| `project` (default) | `passages`: separate matching fields, questions and documents |
+| `knowledge`         | `entities`: one best hit per library entry                    |
+| `all`               | `entities`: one best hit per project or entry                 |
 
 `results: "entities"` alone searches both; add `scope: "project"` for projects only. Passages require project scope and don't enumerate every occurrence in a document. Omit `selector` for store-wide search, even while attached. A selector limits search to a project, its direct sources and linked knowledge as applicable. No recursive traversal. Archive text is historical and searchable only in full view.
 
-**From API4:** Replace `context_discovery search` with `context_search` using `results: "entities"`, `scope` instead of `kind`, and `selector` instead of `scope_project_id`. Drop `action`. For browsing, use `context_project list` (`include_done`) and `context_knowledge list` (`include_closed`) separately. There is no combined list cursor.
+Browse projects with `context_project list` (`include_done`) and knowledge with `context_knowledge list` (`include_closed`). Each list has its own cursor.
 
-- Tighten hides/restores/retires topics; unhiding a reference/superseded topic does not promote lifecycle. Refs remain `context_link`'s responsibility.
+Use `context_document set_context_state` to hide, restore or retire topics. Restoring visibility does not change a topic’s lifecycle. Manage references with `context_link`.
 
 ## Maintaining current understanding
 
@@ -167,9 +141,9 @@ External relationships remain metadata, not provider execution:
 
 ## Older stores
 
-This checkout supports SQLite schema 4 and Project5 only. If a store is rejected, stop and preserve the original. Never reset it, point older code at the live database or fall back to JSON. The former schema 2 → 3 → 4 converters and their instructions are in Git history at `d11e3e07b09b2330497ae536bae13fcceab18852`, not part of the current runtime.
+This checkout supports SQLite schema 4 and Project5 only. If a store is rejected, stop and preserve the original. Never reset it, point older code at the live database or fall back to JSON.
 
-Imported data is part of the current schema. Keep read-only archives, imported topic kinds and audiences, reference origins, retained bytes and revision identities intact. [Retired input guards](projects/retired-inputs.ts) reject old writes rather than translating them. These are independent of any future data cleanup.
+Imported data is part of the current schema. Keep read-only archives, imported topic kinds and audiences, reference origins, retained bytes and revision identities intact. [Retired input guards](projects/retired-inputs.ts) reject old writes rather than translating them.
 
 ## Module ownership
 

@@ -68,25 +68,15 @@ At **48,000 JavaScript string characters or more**, the projected orientation in
 
 Inspect and preview read the live attached project without refreshing the loaded boundary, acknowledging reconciliation or applying changes. Estimates count only this orientation, including its review cue, not session guidance, tokens or effects on referencing projects. They hold revision/version, dates and other metadata fixed, and can show negative savings. Preview does not judge the draft or grant approval; arguments can still appear in session history.
 
-## Resume sessions after the label cleanup
+## Recover an older session
 
-Only `context-*` journal labels restore state. An old `todo-*` session starts detached; its history may still appear in the conversation.
+Pi restores `context-*` journal entries. Sessions with only `todo-*` entries open detached, even if an earlier Brief appears in the conversation.
 
-1. Use Node 26+. `/reload` can refresh code, not upgrade Node. Restart older clients under a supported runtime.
-2. Reattach the existing project with `/context attach <project-id>` or `context_session attach`. This appends a new selection, Brief and anchor. Don't recreate the project or edit the journal.
-3. Check for missing decisions or approvals. Old placement, notice deduplication, pending reconciliation and preservation receipts don't carry over. A fresh session is optional.
+1. Check `/context status` under Node.js 26+. Restart under a supported runtime if necessary; `/reload` does not upgrade Node.
+2. If detached, use `/context attach <project-id>` to reattach the existing project. If the project is unclear, confirm it before attaching. Don’t recreate it or rewrite the journal.
+3. Compare the current Brief and relevant topics with the conversation. Check for unsaved decisions and missing approvals. Old notices and preservation receipts don’t establish current state or permission.
 
-No conversion or backfill occurs. SQLite's `application="pi-todo"` marker is separate; a prompt can't repair a store mismatch or authorize migration.
-
-### Recovery prompt for an ongoing session
-
-After loading the updated extension, supply the known project ID if available and paste:
-
-> Context's internal session labels have changed. Do not edit or migrate session files. Treat older Context briefs, attachment notices, and preservation requests as historical snapshots, not proof of current attachment, current project state, approval, or completed preservation.
->
-> Check the current Context attachment. If detached, reattach the existing project for this task using its known ID; otherwise search by its recognizable goal and ask if ownership is ambiguous. Do not create a replacement project or switch away from a different attached owner without asking. Load current project understanding, refresh the brief if necessary, and read the relevant governing documents.
->
-> Compare that understanding with the recent conversation. Preserve consequential unsaved findings through the current APIs, updating changed claims rather than duplicating them. Keep uncertainty and authorization limits intact; do not invent missing approvals or recreate old preservation receipts. Then continue the user's task within its current scope. If tools or stored data are incompatible, report the blocker instead of editing storage directly.
+The SQLite `pi-todo` marker is unrelated to journal labels. If the store is rejected, [leave it intact](../core/README.md#older-stores).
 
 ## Human commands
 
