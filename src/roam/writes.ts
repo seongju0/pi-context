@@ -1,14 +1,34 @@
 import { invalid, type Static } from "@earendil-works/pi-roam/v1";
 import { saveArtifact } from "../core/projects/artifacts.ts";
 import { validateDocumentInput } from "../core/projects/inputs.ts";
+import { createInExistingStore } from "../core/projects/storage.ts";
 import { tighten } from "../core/projects/tightening.ts";
 import {
   artifactUpsertReceipt,
+  createReceipt,
   tightenReceipt,
   validateArtifactUpsertParams,
 } from "../core/shared/receipts.ts";
 import { storePath } from "./reads.ts";
-import type { Maintenance } from "./contract.ts";
+import type { CreateProject, Maintenance } from "./contract.ts";
+import { validateCreateInput } from "./create-input.ts";
+
+export function createProject(input: Static<typeof CreateProject>, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const { title, outcome } = validateCreateInput(input);
+  try {
+    const { saved, id, revision } = createReceipt(
+      createInExistingStore(storePath(), title, outcome, signal),
+    );
+    return { saved, id, revision };
+  } catch {
+    signal?.throwIfAborted();
+    throw invalid(
+      "args",
+      "Cannot create project in the existing store. Check project search before retrying.",
+    );
+  }
+}
 
 type MaintenanceInput = Static<typeof Maintenance>;
 

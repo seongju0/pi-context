@@ -22,7 +22,7 @@ function dependencyReceipt(dependency: ProjectEffects["dependency"]) {
 
 export function createReceipt(created: ProjectEffects) {
   return {
-    saved: true,
+    saved: true as const,
     id: created.todo.id,
     revision: created.todo.revision,
     ...(created.todo.depends_on.length

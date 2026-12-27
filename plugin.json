@@ -2,7 +2,7 @@
   "name": "seongju.pi-context",
   "version": "0.1.0",
   "title": "pi-context",
-  "description": "Read and maintain Briefs and topics across local pi-context projects in sessions where Project memory is enabled.",
+  "description": "Find local pi-context projects, read and edit Briefs and topics, and create projects with consent in Project memory settings.",
   "requires": ["pi.sessions"],
   "default": "on"
 }

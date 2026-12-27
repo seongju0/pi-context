@@ -1,6 +1,12 @@
 import { snapshotEvidence } from "../core/projects/brief.ts";
 import type { OrientationPresentation } from "../core/projects/orientation-presentation.ts";
 
+// Worker guidance is separate from the rendered orientation measured by distill.
+export const decisionRecoveryPreamble = {
+  open: "<decision-recovery>\n",
+  close: "\n</decision-recovery>\n\n",
+} as const;
+
 export const memorySections = {
   identity: "project-memory",
   brief: "project-memory-brief",

@@ -19,7 +19,7 @@ import {
 import { Memory, messages } from "./contract.ts";
 
 // Never prefill consent: a copied or retried form must ask again.
-function EnableMemory({ blocked, onState }: MakeProps<{ allowMaintenance: true }>) {
+function EnableMemory({ blocked, onState }: MakeProps<{ allowMaintenanceAndCreation: true }>) {
   const { t } = useMessages(messages);
   const [enabled, setEnabled] = useState(false);
   const missing = t("missing");
@@ -27,7 +27,7 @@ function EnableMemory({ blocked, onState }: MakeProps<{ allowMaintenance: true }
     onState,
     () =>
       enabled
-        ? { kind: "ready", input: { allowMaintenance: true as const } }
+        ? { kind: "ready", input: { allowMaintenanceAndCreation: true as const } }
         : { kind: "missing", line: missing },
     [enabled, missing],
   );
@@ -45,12 +45,13 @@ function MemorySettings({ held, readOnly }: ThingSettingsProps<typeof Memory>) {
   const { t } = useMessages(messages);
   const upgrade = held.can.upgrade;
   const approved = useWatch(upgrade?.approved);
+  const creationApproved = useWatch(upgrade?.creationApproved);
   const action = useAction(held);
-  if (approved === undefined) return null;
-  if (approved) return <RowNote>{t("enabled")}</RowNote>;
+  if (approved === undefined || creationApproved === undefined) return null;
+  if (creationApproved) return <RowNote>{t("enabled")}</RowNote>;
   return (
     <>
-      <RowNote>{t("legacy")}</RowNote>
+      <RowNote>{t(approved ? "maintenanceOnly" : "readOnly")}</RowNote>
       {!readOnly && upgrade && (
         <>
           <RowNote>{t("note")}</RowNote>
@@ -60,7 +61,13 @@ function MemorySettings({ held, readOnly }: ThingSettingsProps<typeof Memory>) {
               checked={false}
               disabled={action.pending}
               onChange={(on) => {
-                if (on) void action.run((ctx) => upgrade.confirm({ allowMaintenance: true }, ctx));
+                if (on)
+                  void action.run((ctx) =>
+                    upgrade.confirmMaintenanceAndCreation(
+                      { allowMaintenanceAndCreation: true },
+                      ctx,
+                    ),
+                  );
               }}
             />
           </RowList>

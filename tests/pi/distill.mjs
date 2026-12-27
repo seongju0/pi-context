@@ -43,6 +43,8 @@ export async function checkDistillation(path, fixture, { tool, branch, prompt, c
     archive,
     required,
     hidden,
+    retired,
+    bodyOnly,
   } = fixture;
   const call = (args, name = "context_document") => tool(name, args);
   const success = async (args, name) => {
@@ -71,15 +73,28 @@ export async function checkDistillation(path, fixture, { tool, branch, prompt, c
   assert.equal(before.footprint.brief_body_chars, originalBody.length + 1);
   assert.match(injected.slice(cue), /context_document with action: inspect/);
   assert.match(injected.slice(cue), /explicit approval/);
-  assert.ok(cue < renderOrientationMarkdown(original).length * 0.85);
+  const uncompressed = renderOrientationMarkdown(original);
+  assert.ok(cue < uncompressed.length * 0.85);
+  assert.doesNotMatch(uncompressed, /Topic capacity:/);
   assert.match(injected, /"document_read":\{"tool":"context_document"/);
-  assert.ok(!injected.includes("Topic body secret marker"));
+  const index = injected.slice(
+    injected.indexOf("## Document index"),
+    injected.indexOf("\n\n## Direct-source grounding"),
+  );
+  const notes = injected.match(/^Topic capacity:.*$/gm);
+  assert.equal(notes?.length, 1);
+  assert.match(notes[0], /^Topic capacity: Document 1, Document 3, Document 5 \(\+1 more\)\./);
+  assert.ok(index.includes(notes[0]));
+  assert.equal(before.footprint.document_index_chars, index.length);
+  assert.doesNotMatch(injected, /Topic body secret marker|Original evidence behind the cleanup/);
   assert.equal(before.optional_topic_count, 15);
   assert.equal(before.optional_topics.length, 12);
   assert.equal(before.optional_topics[0].artifact_id, drop.artifact_id);
   assert.deepEqual(before.protected_index_entries, { required_owner: 1, external: 1, archive: 1 });
 
   const records = projectedDocumentReads(injected);
+  assert.equal(records.find((record) => record.artifact_id === bodyOnly.artifact_id).chars, 94_999);
+  assert.equal(records.find((record) => record.artifact_id === drop.artifact_id).chars, 95_000);
   for (const { title, description, body: _, ...fields } of [
     original.brief,
     ...original.document_index,
@@ -99,10 +114,11 @@ export async function checkDistillation(path, fixture, { tool, branch, prompt, c
     const { tool, ...input } = records.find(({ artifact_id }) => artifact_id === artifact).read;
     return { tool, input };
   };
+  const archiveStart = '{\n  "history": "';
   for (const [artifact, expected, limit] of [
-    [drop.artifact_id, hiddenBody + "\n"],
-    [external.artifact_id, "External evidence\n"],
-    [archive.artifact_id, "{}\n"],
+    [drop.artifact_id, hiddenBody + "\n", hiddenBody.length + 1],
+    [external.artifact_id, "External evidence\n", "External evidence\n".length],
+    [archive.artifact_id, archiveStart, archiveStart.length],
     [original.brief.artifact_id, originalBody.slice(0, 64), 64],
     [original.grounding[0].brief.artifact_id, original.grounding[0].brief.body],
   ]) {
@@ -141,7 +157,7 @@ export async function checkDistillation(path, fixture, { tool, branch, prompt, c
     [{ ...proposal, changes: [{ ...onDemand, description }] }, /accepted shape|validation/i],
     [{ ...proposal, changes: [onDemand, shorter, onDemand] }, /at most one change/],
     [{ ...proposal, changes: [{ ...onDemand, ...required }] }, /Required topics/],
-    ...[archive, external, hidden].map((target) => [
+    ...[archive, external, hidden, retired].map((target) => [
       { ...proposal, changes: [{ ...onDemand, ...target }] },
       /currently indexed owner topic/,
     ]),
@@ -186,5 +202,6 @@ export async function checkDistillation(path, fixture, { tool, branch, prompt, c
   assert.deepEqual(pendingReconciliation(branch(), project), pending);
   assert.equal(prompt().length, estimate.after.total_chars);
   assert.ok(prompt().includes(body.trim()));
+  assert.match(prompt(), /^Topic capacity: Document 2, Document 4, Document 15\./m);
   assert.doesNotMatch(prompt(), /## Context maintenance review|Original decision marker/);
 }

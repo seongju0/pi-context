@@ -115,6 +115,8 @@ Use `context_document set_context_state` to hide, restore or retire topics. Rest
 
 Source access doesn't authorize edits to another project or the knowledge library. Don't create a parallel index or prune by size.
 
+The compact index flags current owner topics at 95,000 stored characters or more, near the 100,000-character authoring limit. The count includes the final newline and is not an exact edit budget. Prefer revising in place; distill when history obscures the current rule, split only for independently useful questions, and retire only when superseded by a discoverable replacement. Ask for explicit approval before reorganizing.
+
 **Migrated projects:** former findings seed the Brief. Consult the immutable archive for earlier decisions and references missing from current sources. Migration preserves history, not identical initial exposure, editorial quality or permission.
 
 ### Reconciliation and compaction

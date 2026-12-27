@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { projectTextLimits } from "./limits.ts";
 import { rejectRetiredLinear, rejectRetiredProject4Changes } from "./retired-inputs.ts";
 import {
   applyExternalLinks,
@@ -163,8 +164,8 @@ export function validate(source: Todo): Todo {
     if (!["simple", "project"].includes(todo.legacy.type)) throw new Error("Invalid legacy type");
     if (todo.legacy.parent_id !== undefined) requireId(todo.legacy.parent_id);
   }
-  text(todo.title, 300);
-  text(todo.outcome, 3000);
+  text(todo.title, projectTextLimits.title);
+  text(todo.outcome, projectTextLimits.outcome);
   if (!Number.isSafeInteger(todo.revision) || todo.revision < 1)
     throw new Error("Invalid revision");
   for (const value of [todo.created_at, todo.updated_at])

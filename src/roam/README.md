@@ -1,18 +1,18 @@
 # Project memory in Pi Roam
 
-Roam and Pi CLI share Briefs and topics. An edit from either is visible to the other on the next read. Changing the attachment changes only the session. Use Pi CLI for project creation, protected project changes and reusable knowledge.
+Roam and Pi CLI share projects, Briefs and topics. A creation or edit from either is visible to the other on the next read. Changing the attachment changes only the session. Use Pi CLI to initialize the store, make protected project changes and manage reusable knowledge.
 
 Install the repository root, not `src/roam/`. The plugin is on by default, but installation alone does not grant sessions access to project memory. Roam's server reads the existing CLI store (`CONTEXT_STORE_PATH`, otherwise `~/.local/share/context/context.sqlite`). The server and your shell may have different environments. Confirm they point to the intended store before granting access.
 
 ## Enable once, attach per session
 
-1. As a workspace or session admin, open **⋯ → Settings → + New here** and add **Project memory**. Confirm read and maintenance access to **all local projects**. Choose a narrow workspace if other sessions shouldn't have access.
+1. As a workspace or session admin, open **⋯ → Settings → + New here** and add **Project memory**. Confirm reads and Brief/topic edits across **all local projects**, and creation in the same local store. Choose a narrow workspace if other sessions shouldn't have access.
 2. Each session that inherits the setting starts unattached. Ask its main agent to find a project, attach it and summarize its Brief. No separate setup is required in shared sessions.
 3. Use Roam's **Disable here** to stop inheriting access. A local override starts with no selection. Detaching clears the selection, not the right to discover or attach another project.
 
-**Upgrading:** A setting created before maintenance was available keeps its existing reads and attachments. A human admin must confirm maintenance once in Settings where it was added, not at an inheriting session. That confirmation applies to all sessions using this setting. New settings always require combined consent.
+Existing settings keep their attachments and current access: read-only stays read-only, and prior Brief/topic maintenance does not include creating projects. A human admin can confirm the combined access once where the setting was added, not at an inheriting session. It then applies to every session using that setting.
 
-Roam decides access. The setting uses Roam's agent grants and the machine permission for **This device**, where the store lives. Adding a viewer does not disable memory. People who can read a session can see its recorded results; people who can send requests can ask its agent to retrieve or edit other projects. Revocation stops new requests, not access to earlier messages.
+Roam decides access. The setting uses Roam's agent grants and the machine permission for **This device**, where the store lives. Adding a viewer does not disable memory. People who can read a session can see its recorded results; people who can send requests can ask its agent to read, edit or create projects within the setting's grants. Revocation stops new requests, not access to earlier messages.
 
 ## Composer indicator
 
@@ -23,13 +23,14 @@ With Roam’s **Configure** permission, the main conversation’s composer shows
 The main conversation gets these Code Mode tools under `seongju__pi_context__memory`:
 
 - `project({ query })` finds titles and goals. It never attaches.
+- `create_project` takes only a title and outcome and is available after combined consent. Search first, present plausible matches and ask if ambiguous. Create only at the user's explicit request, never based on the working folder. Creation saves an initial Brief and returns the ID and revision; it does not start work or attach. Attach separately by ID if asked, after reconciling any pending work on the selected project. If creation may have committed, search before retrying.
 - `session({ action: "attach", id })` selects an exact project. `status`, `refresh` and `detach` take no ID. When attached, `status` returns `selected` (the project ID) and the current `revision`. It fails if the attached project or store is unavailable, but you can still detach. When detached, status reports `selected: null` without looking up a revision.
 - `search({ query })` is the first step for a focused question. It returns targeted passages in the selected project and direct sources. Hidden topics are excluded, even when the selected project references them. Continue with `cursor: next_cursor`.
 - `document({ id })` reads a selected-project document by artifact ID. Pages are capped at 12,000 characters. For `offset > 0`, pass the returned `version`; continue with `offset: next_offset`. For line anchors, pass `id`, `version`, `start_line` and `end_line` instead. Use `total_lines` to bound the range and `next_line` to continue a truncated range. Don't request parallel ranges before you know the document length.
 - `distill({ action: "inspect" })` measures the attached project's rendered orientation. It returns the project/revision, Brief pin, up to 12 optional owner-topic descriptors ranked by rendered index characters, and counts of protected index entries. Topic bodies are not scanned or returned. This read tool also works with legacy read-only access.
 - `maintain` appears after consent. Both actions require the attached `project` ID and its `revision`; get both from `session({ action: "status" })` without rediscovering the project. Use `action: "save"` to create a topic or change a Brief or topic. Existing documents also need `artifact_id` and `expected_version`. Replace the body or pass `body_edits` using the returned `line:hash` anchors. Use `action: "set_context_state"` with a `reason` and topic IDs in `hide`, `restore` or `retire` to change visibility. Archives stay read-only.
 
-Roam never initializes the store. Each edit checks the project revision inside the SQLite write transaction. A competing CLI edit means you must read again and reconcile changes. If the save response is lost or a later read fails, the save may already have committed. Check status and read the document to verify before retrying.
+Roam never initializes or migrates the project store. Each edit checks the project revision inside the SQLite write transaction. A competing CLI edit means you must read again and reconcile changes. If the save response is lost or a later read fails, the save may already have committed. Check status and read the document to verify before retrying.
 
 The selection lives in the session, not in the shared setting or SQLite store. Before a model request, the worker reads one current SQLite snapshot and presents it in three native sections: project identity and guidance, the selected Brief with its own document pin, and the changing catalog (owner revision, questions, topics, relationships, grounding and any review cue). A topic save normally changes only the catalog; Roam records that patch without repeating the unchanged Brief. Compaction still gets a fresh baseline with all three sections. Each section repeats the owner ID and evidence caveat so a patch makes sense on its own. This costs a little more on a full load and does not eliminate database reads or promise provider cache savings.
 

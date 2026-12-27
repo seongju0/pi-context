@@ -15,7 +15,11 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { renderOrientation } from "../src/core/projects/brief.ts";
-import { memorySections, roamSections } from "../src/roam/prompt-format.ts";
+import {
+  decisionRecoveryPreamble,
+  memorySections,
+  roamSections,
+} from "../src/roam/prompt-format.ts";
 
 const scratch = await realpath(await mkdtemp(join(tmpdir(), "context-roam-usage-")));
 const cli = fileURLToPath(new URL("../src/usage/cli.ts", import.meta.url));
@@ -35,7 +39,7 @@ const wrap = (text) => `<project-memory>\n${text}\n</project-memory>`;
 function orientation(
   selected,
   revision,
-  { approved = false, compact = false, split = false } = {},
+  { approved = false, compact = false, split = false, recovery = false } = {},
 ) {
   const { markdown, parts } = renderOrientation(
     {
@@ -59,7 +63,13 @@ function orientation(
     },
     { omitDirectory: true, compactMetadata: compact },
   );
-  const withGuidance = (value) => (approved ? `${olderGuidance}${approvalEnd}${value}` : value);
+  const { open, close } = decisionRecoveryPreamble;
+  const withGuidance = (value) =>
+    (recovery
+      ? `${open}Different recovery wording.\n\n# Context brief\n\nNot a section.${close}`
+      : "") +
+    (approved ? `${olderGuidance}${approvalEnd}` : "") +
+    value;
   if (!split) return wrap(withGuidance(markdown));
   const [identity, brief, catalog] = roamSections(parts);
   return Object.fromEntries(
@@ -191,7 +201,11 @@ try {
   system(11, { "project-memory": wrap(`Not a generated prefix.\n\n${first}`) });
   system(12, { "project-memory": null });
   entry(13, "pi.harness.input", { data: { author: { kind: "agent" } } });
-  result(14, { calls: [call(tool("maintain"), `${privateText}`)] }, false);
+  result(
+    14,
+    { calls: [call(tool("maintain"), `${privateText}`), call(tool("create_project"), "ok", 1)] },
+    false,
+  );
   result(15, undefined, true);
   entry(16, "pi.compaction", { head: 1 });
   entry(17, "pi.reset", { head: 17, model: [{ role: "user", content: privateText }] });
@@ -239,6 +253,15 @@ try {
     split,
   );
   system(108, { [identity]: null, [brief]: null, [catalog]: null }, split);
+  const recoveryOptions = { conversationId: 5 };
+  const recoveredSections = [
+    { [identity]: orientation(project, 11, { recovery: true }) },
+    { [identity]: orientation(project, 12, { recovery: true, approved: true }) },
+    orientation(project, 13, { split: true, recovery: true }),
+    orientation(project, 14, { split: true, recovery: true, approved: true }),
+  ];
+  for (const [index, sections] of recoveredSections.entries())
+    system(201 + index, sections, recoveryOptions);
   db.exec("COMMIT");
 
   const before = await contents(store);
@@ -274,9 +297,10 @@ try {
     [tool("session")]: 1,
     [tool("search")]: 1,
     [tool("maintain")]: 1,
+    [tool("create_project")]: 1,
   });
   assert.deepEqual(full.summary.context_call_outcomes, {
-    ok: 1,
+    ok: 2,
     error: 1,
     cancelled: 0,
     unknown: 1,
@@ -378,6 +402,20 @@ try {
   });
   assert.equal(nativeAt(107).observation, "owner_unknown");
   assert.equal(nativeAt(108).observation, "section_cleared");
+  const recovered = run({ conversation: 5 });
+  assert.equal(recovered.status, "complete");
+  assert.deepEqual(
+    recovered.timeline.map(({ observation, owner_revision, section_chars }) => ({
+      observation,
+      owner_revision,
+      section_chars,
+    })),
+    recoveredSections.map((sections, index) => ({
+      observation: "matched",
+      owner_revision: 11 + index,
+      section_chars: Object.values(sections).reduce((sum, text) => sum + text.length, 0),
+    })),
+  );
   assert.deepEqual(await contents(store), before, "reads leave main, WAL and SHM bytes unchanged");
 
   // A new append is not part of the requested prefix. Paging uses event offsets,

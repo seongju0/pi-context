@@ -2,7 +2,12 @@ import type { DatabaseSync } from "node:sqlite";
 import { fail, object, pageOutput, uuid } from "./evidence.ts";
 import type { Native } from "./evidence.ts";
 import { openRoamStore, entries, entryReader } from "./roam-store.ts";
-import { memorySections, memorySectionOpenings, splitMemoryNotice } from "../roam/prompt-format.ts";
+import {
+  decisionRecoveryPreamble,
+  memorySections,
+  memorySectionOpenings,
+  splitMemoryNotice,
+} from "../roam/prompt-format.ts";
 
 export const roamLimits = {
   "max-records": 50_000,
@@ -22,6 +27,7 @@ type Scope = {
 };
 const contextTools = new Set([
   "seongju__pi_context__memory__project",
+  "seongju__pi_context__memory__create_project",
   "seongju__pi_context__memory__session",
   "seongju__pi_context__memory__document",
   "seongju__pi_context__memory__search",
@@ -76,6 +82,11 @@ function readMemorySection(section: string, part: MemoryPart) {
       // No raw parser errors or alternate lookup in prose.
     }
   };
+  if (part === "identity" && take(decisionRecoveryPreamble.open)) {
+    const close = section.indexOf(decisionRecoveryPreamble.close, pos);
+    if (close < 0) return;
+    pos = close + decisionRecoveryPreamble.close.length;
+  }
   if (part === "identity" && take(approvalOpening)) {
     // The guidance body changes between releases. Only the first Brief heading
     // can end the generated preamble; never try again later in saved prose.

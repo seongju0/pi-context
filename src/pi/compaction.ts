@@ -64,7 +64,7 @@ export function addCompactionFocus(
         type: "text",
         text:
           `Summary guidance only (not permission to execute work): ${JSON.stringify(marker)}\n` +
-          "Keep the user's goal, progress, next step, pauses and exact limits of active permissions. Don't infer authority. Project memory reloads; retain the marker, unsaved decisions and reasons, constraints, uncertainty, verification gaps and essential paths. Skip logs and expired approvals.",
+          "Keep the user's goal, progress, next step, pauses and exact limits of active permissions. Don't infer authority. Project memory reloads; keep the marker and unsaved decisions, including later corrections, what changed and why, rejected alternatives and what would reopen them, and exceptions. Preserve constraints, uncertainty, verification gaps and essential paths. Skip logs and expired approvals.",
       },
     ],
   });

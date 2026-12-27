@@ -24,7 +24,7 @@ import {
   roamSectionPresentation,
 } from "./reads.ts";
 import { memory } from "../../plugin.ts";
-import { maintain } from "./writes.ts";
+import { createProject, maintain } from "./writes.ts";
 import { distill, DistillInputError } from "../core/projects/distill.ts";
 import { Memory } from "./contract.ts";
 
@@ -51,20 +51,27 @@ function checked<T>(load: () => T, message: string) {
   }
 }
 
-// v1 settings have no stored consent. A version change must never opt them in.
+// Earlier values approved only maintenance; v1 settings have no consent value.
+const combinedConsent = { approved: true, creationApproved: true };
 const Consent = memory.thingValue(Memory, "consent", {
-  version: 1,
-  schema: obj({ approved: bool() }),
-  empty: { approved: false },
+  version: 2,
+  schema: obj({ approved: bool(), creationApproved: bool() }),
+  empty: { approved: false, creationApproved: false },
+  migrate: (old) => ({
+    approved: !!old && typeof old === "object" && !Array.isArray(old) && old.approved === true,
+    creationApproved: false,
+  }),
 });
 export default defineFacet((host) => {
   thingServer(host, Memory, {
+    accepts: { 4: {} },
     values: [Consent],
     making: async ({ by, workspace, thing, input }, ctx) => {
       if (by.kind !== "person") throw forbidden("Enable project memory in Roam settings.");
       await localAccess(workspace, by, ctx);
-      if (input.allowMaintenance !== true) throw forbidden("Confirm maintenance first.");
-      await Consent.start(thing, { approved: true }, ctx);
+      if (input.allowMaintenanceAndCreation !== true)
+        throw forbidden("Confirm maintenance and creation first.");
+      await Consent.start(thing, combinedConsent, ctx);
     },
     implement: ({ workspace, caller, thing, self }) => {
       const consent = Consent.at(self, thing);
@@ -83,8 +90,20 @@ export default defineFacet((host) => {
           if (caller.kind !== "person" || !allowMaintenance)
             throw forbidden("An administrator must confirm maintenance.");
           await authorize(ctx, "upgrade");
-          await consent.update(() => ({ approved: true }), ctx);
-          return null;
+          return consent.update((state) => ({ ...state, approved: true }), ctx);
+        },
+        creationApproved: () => self.derive([consent.value], ([state]) => state.creationApproved),
+        confirmMaintenanceAndCreation: async ({ allowMaintenanceAndCreation }, ctx) => {
+          if (caller.kind !== "person" || !allowMaintenanceAndCreation)
+            throw forbidden("An administrator must confirm maintenance and creation.");
+          await authorize(ctx, "upgrade");
+          return consent.update(() => combinedConsent, ctx);
+        },
+        createProject: async (input, ctx) => {
+          await authorize(ctx, "use");
+          if (caller.kind !== "agent" || !consent.value.value.creationApproved)
+            throw forbidden("Confirm maintenance and creation in Project memory settings first.");
+          return createProject(input, ctx.abortSignal);
         },
         lines: async ({ project, input }, ctx) => {
           await localAccess(workspace, caller, ctx);

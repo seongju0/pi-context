@@ -66,6 +66,7 @@ type RenderOptions = {
   documentMetadata?: (record: DocumentFields) => object;
   selectedBriefMetadata?: (record: DocumentFields) => object;
   documentIndexLegend?: string;
+  documentIndexNote?: string;
   ownerContextRefs?: object[];
 };
 function briefSection(
@@ -115,6 +116,7 @@ export function renderOrientation(bundle: OrientationBundle, options: RenderOpti
   const documentIndex = [
     "## Document index",
     "Topic documents own detailed rules, rationale and scoped agreement provenance. Historical read-only sources are on demand, not current authority.",
+    options.documentIndexNote,
     options.documentIndexLegend,
     ...documentEntries,
     document_index.length

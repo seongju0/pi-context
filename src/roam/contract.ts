@@ -17,31 +17,37 @@ import {
   union,
 } from "@earendil-works/pi-roam/v1";
 import { memory } from "../../plugin.ts";
+import { projectTextLimits } from "../core/projects/limits.ts";
 
 export const messages = memory.messages({
   en: {
     title: "Project memory",
     use: "Read project memory",
-    maintenance: "Read and maintain project memory",
-    upgrade: "Confirm project memory maintenance",
-    enabled: "Project memory maintenance is enabled.",
-    legacy: "Read-only until an admin confirms maintenance where this setting was added.",
-    consent: "Allow agents to read and maintain all local pi-context projects",
-    note: "Sessions here and below that inherit this setting can read and edit Briefs and topics in any local project. Changes are shared with Pi CLI. Each session selects its own project. Anyone who can read a session may see its results. Detaching does not revoke access.",
-    missing: "Confirm read and maintenance access to continue.",
+    maintenance: "Use project memory",
+    upgrade: "Confirm project memory access",
+    enabled: "Reading, editing Briefs and topics, and creating projects are enabled.",
+    readOnly: "This setting is read-only until an admin confirms access where it was added.",
+    maintenanceOnly:
+      "Reading and editing remain enabled. An admin must confirm access where this setting was added to allow project creation.",
+    consent: "Allow project reads, Brief and topic edits, and project creation",
+    note: "This grants agents in sessions here and below access to all local pi-context projects and lets them create projects in the shared Pi CLI store. Session readers may see results. Detaching does not revoke access.",
+    missing: "Confirm project memory access to continue.",
     contextLabel: "Context:",
     noneAttached: "None attached",
   },
   de: {
     title: "Projektgedächtnis",
     use: "Projektspeicher lesen",
-    maintenance: "Projektspeicher lesen und pflegen",
-    upgrade: "Pflege des Projektspeichers bestätigen",
-    enabled: "Pflege des Projektspeichers ist aktiviert.",
-    legacy: "Nur Lesezugriff, bis ein Administrator die Pflege am ursprünglichen Ort bestätigt.",
-    consent: "Agenten erlauben, alle lokalen pi-context-Projekte zu lesen und zu pflegen",
-    note: "Sitzungen hier und darunter, die diese Einstellung erben, können Übersichten und Themen aller lokalen Projekte lesen und bearbeiten. Änderungen gelten auch für Pi CLI. Wer die Sitzung lesen kann, sieht auch die Ergebnisse. Trennen entzieht den Zugriff nicht.",
-    missing: "Lesen und Pflegen bestätigen, um fortzufahren.",
+    maintenance: "Projektspeicher nutzen",
+    upgrade: "Zugriff auf den Projektspeicher bestätigen",
+    enabled:
+      "Lesen, Bearbeiten von Übersichten und Themen sowie Anlegen von Projekten sind erlaubt.",
+    readOnly: "Nur Lesezugriff, bis ein Administrator den Zugriff am ursprünglichen Ort bestätigt.",
+    maintenanceOnly:
+      "Lesen und Bearbeiten bleiben erlaubt. Um Projekte anzulegen, muss ein Administrator den Zugriff am ursprünglichen Ort bestätigen.",
+    consent: "Projekte lesen, Übersichten und Themen bearbeiten und Projekte anlegen",
+    note: "Agenten in Sitzungen hier und darunter erhalten Zugriff auf alle lokalen pi-context-Projekte und dürfen Projekte im gemeinsamen Speicher von Pi CLI anlegen. Wer die Sitzung lesen kann, kann Ergebnisse sehen. Trennen entzieht den Zugriff nicht.",
+    missing: "Zugriff auf den Projektspeicher bestätigen, um fortzufahren.",
     contextLabel: "Kontext:",
     noneAttached: "Kein Projekt verknüpft",
   },
@@ -277,7 +283,7 @@ const PromptSections = union([
   obj({ identity: str(), brief: str(), catalog: str() }),
   obj({ warning: str() }),
 ]);
-export const Memory = MemoryV3.evolve((e) =>
+export const MemoryV4 = MemoryV3.evolve((e) =>
   e.addMethod("promptSections", obj({ project: id }), PromptSections).changeTick("use", {
     gives: [
       "project",
@@ -292,6 +298,40 @@ export const Memory = MemoryV3.evolve((e) =>
       "promptSections",
     ],
   }),
+);
+
+export const CreateProject = obj({
+  title: str({ min: 1, max: projectTextLimits.title }),
+  outcome: str({ min: 1, max: projectTextLimits.outcome }),
+});
+export const CreateReceipt = obj({ saved: lit(true), id, revision: int({ min: 1 }) });
+const CombinedConsent = obj({ allowMaintenanceAndCreation: lit(true) });
+export const Memory = MemoryV4.evolve(
+  (e) =>
+    e
+      .addState("creationApproved", bool())
+      .addMethod("confirmMaintenanceAndCreation", CombinedConsent, nul())
+      .addMethod("createProject", CreateProject, CreateReceipt)
+      .changeTick("upgrade", {
+        gives: ["approved", "confirm", "creationApproved", "confirmMaintenanceAndCreation"],
+      })
+      .changeTick("use", {
+        gives: [
+          "project",
+          "revision",
+          "document",
+          "search",
+          "prompt",
+          "approved",
+          "lines",
+          "maintain",
+          "distill",
+          "promptSections",
+          "creationApproved",
+          "createProject",
+        ],
+      }),
+  { input: CombinedConsent },
 );
 
 export const Document = union([Characters, Lines]);

@@ -137,15 +137,16 @@ test("Code Mode distills only rendered orientation and leaves the store and sele
     shorten,
     required,
     hidden,
+    retired,
     bodyOnly,
     archive,
     external,
   } = await distillationFixture(path);
   const small = await orientationBundle(path, other.todo.id);
   assert.equal(small.document_index.length, 1);
-  assert.ok(
-    renderRoamOrientation(small).text.length <= previousRoamOrientation(small).markdown.length,
-  );
+  const foreignOnly = renderRoamOrientation(small).text;
+  assert.ok(foreignOnly.length <= previousRoamOrientation(small).markdown.length);
+  assert.doesNotMatch(foreignOnly, /Topic capacity:/);
   const unindexed = renderRoamOrientation({ ...small, document_index: [] }).text;
   const briefRecord = [...unindexed.matchAll(/^(`{3,})json\n([^\n]+)\n\1$/gm)]
     .map(([, , value]) => JSON.parse(value))
@@ -162,7 +163,7 @@ test("Code Mode distills only rendered orientation and leaves the store and sele
       const { thing } = await server.host.root(
         async (c) =>
           (await c.get(Workspace, { workspace: h.workspace })).makeThing!(
-            { kind: Memory.name, name: "Synthetic", input: { allowMaintenance: true } },
+            { kind: Memory.name, name: "Synthetic", input: { allowMaintenanceAndCreation: true } },
             c,
           ),
         ctx,
@@ -224,7 +225,20 @@ test("Code Mode distills only rendered orientation and leaves the store and sele
       assert.equal(before.footprint.review_cue_chars, prompt.length - cueStart);
       assert.equal(before.footprint.total_chars, prompt.length);
       const original = await orientationBundle(path, project);
+      const catalogCapacity = untagMemory(h, "catalog").match(/^Topic capacity:.*$/gm);
+      assert.equal(catalogCapacity?.length, 1);
+      assert.match(
+        catalogCapacity[0],
+        /^Topic capacity: Document 1, Document 3, Document 5 \(\+1 more\)\./,
+      );
+      assert.ok(catalogCapacity[0].length < 300, "near-capacity catalogs get one bounded note");
+      assert.match(
+        catalogCapacity[0],
+        /prefer revising in place; propose distilling or splitting only for a clear reason/,
+      );
+      assert.doesNotMatch(prompt, /Topic body secret marker|Original evidence behind the cleanup/);
       const stableBrief = h.sections().get(memorySections.brief)!;
+      assert.doesNotMatch(stableBrief, /Topic capacity:/);
       const { durable } = await h.harness(ctx);
       const conversation = await durable.root(ctx);
       const entries = async () => (await conversation.context(ctx)).entries;
@@ -266,12 +280,46 @@ test("Code Mode distills only rendered orientation and leaves the store and sele
         "removing enough entries to turn off index factoring cannot change the Brief section",
       );
       assert.equal(before.footprint.document_index_chars, indexChars);
+      const excerptLimit = hiddenBody.length + 1;
       assert.equal(
-        result(await runNative(tool, inputFor(drop.artifact_id))).body,
+        result(await runNative(tool, { ...inputFor(drop.artifact_id), limit: excerptLimit })).body,
         `${hiddenBody}\n`,
       );
 
-      // The review cue uses the compact result, not the larger uncompressed render.
+      // A single owner entry stays plain. Both boundary sizes use the committed descriptor
+      // and inline pin; at 95,000 only the index note changes the baseline rendering.
+      for (const [pin, chars] of [
+        [bodyOnly, 94_999],
+        [drop, 95_000],
+      ] as const) {
+        const entry = original.document_index.find(
+          ({ artifact_id }) => artifact_id === pin.artifact_id,
+        )!;
+        assert.equal(entry.chars, chars);
+        const oneTopic = { ...original, document_index: [entry], grounding: [] };
+        const plain = renderRoamSections(oneTopic);
+        const baseline = previousRoamOrientation(oneTopic);
+        const catalog = plain.sections[2];
+        assert.doesNotMatch(catalog, /"document_defaults"/, "one entry renders without factoring");
+        const note = catalog.match(/^Topic capacity:.*\n\n/m)?.[0];
+        if (chars === 95_000) assert.match(note ?? "", /^Topic capacity: Document 1\./);
+        else assert.equal(note, undefined);
+        assert.equal(
+          plain.footprint.document_index_chars,
+          baseline.documentIndexChars + (note?.length ?? 0),
+        );
+        const descriptor = catalog.slice(catalog.indexOf("### Document 1\n"));
+        assert.ok(
+          descriptor.includes(
+            JSON.stringify({
+              tool: documentTool,
+              input: { id: pin.artifact_id, version: pin.expected_version },
+            }),
+          ),
+        );
+      }
+
+      // The review cue uses the compact result including the capacity note.
       const charsAtThreshold = original.brief.body.length + 48_000 - cueStart;
       for (const chars of [charsAtThreshold - 1, charsAtThreshold]) {
         const body = "a".repeat(chars - 1) + "\n";
@@ -290,7 +338,7 @@ test("Code Mode distills only rendered orientation and leaves the store and sele
         external: 1,
         archive: 1,
       });
-      for (const excluded of [bodyOnly, required, archive, external, hidden])
+      for (const excluded of [bodyOnly, required, archive, external, hidden, retired])
         assert.ok(
           !before.optional_topics.some(
             (entry: { artifact_id: string }) => entry.artifact_id === excluded.artifact_id,
@@ -348,7 +396,7 @@ test("Code Mode distills only rendered orientation and leaves the store and sele
           /shorter than the current/,
         ],
         [{ changes: [{ ...onDemand, ...required }] }, /Required topics/],
-        ...[archive, external, hidden].map(
+        ...[archive, external, hidden, retired].map(
           (target) =>
             [{ changes: [{ ...onDemand, ...target }] }, /currently indexed owner topic/] as const,
         ),
@@ -399,6 +447,7 @@ test("Code Mode distills only rendered orientation and leaves the store and sele
           [memorySections.catalog]: h.sections().get(memorySections.catalog)!,
         },
       ]);
+      const beforeHide = await tail();
       const third = await json("maintain", {
         action: "set_context_state",
         project,
@@ -410,6 +459,14 @@ test("Code Mode distills only rendered orientation and leaves the store and sele
       const after = await inspect();
       assert.deepEqual(after.footprint, estimate.after);
       assert.equal(injected().length, estimate.after.total_chars);
+      assert.match(
+        untagMemory(h, "catalog"),
+        /^Topic capacity: Document 2, Document 4, Document 15\./m,
+      );
+      assert.deepEqual(memoryPatches(await entries(), beforeHide), [
+        { [memorySections.catalog]: h.sections().get(memorySections.catalog)! },
+      ]);
+      assert.equal(h.sections().get(memorySections.brief), updatedBrief);
       assert.ok(
         !after.optional_topics.some(
           (entry: { artifact_id: string }) => entry.artifact_id === drop.artifact_id,
@@ -419,7 +476,10 @@ test("Code Mode distills only rendered orientation and leaves the store and sele
       const pointer = (await json("search", { query: "Read retained evidence" })).results[0];
       assert.equal(pointer.artifact_id, brief.id);
       const [, id, version] = pointer.excerpt.match(/artifact (\S+) \(reviewed version ([^)]+)\)/);
-      assert.equal((await json("document", { id, version })).body, `${hiddenBody}\n`);
+      assert.equal(
+        (await json("document", { id, version, limit: excerptLimit })).body,
+        `${hiddenBody}\n`,
+      );
       assert.match(await run("distill", proposal), /Stale project revision/);
       await json("session", { action: "attach", id: other.todo.id });
       assert.deepEqual((await searchEvidence()).results, []);

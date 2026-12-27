@@ -41,6 +41,7 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
     const row = await create(path, "project", title, "Exercise the adapter");
     const neighbor = await create(path, "project", "Synthetic continuity alternate", "Other owner");
     const topicStart = "Secret topic wording only in a document\n";
+    const oldApproval = "The pilot approved automatic publication of public reports.";
     const topic = await saveArtifact(path, row.todo.id, row.todo.revision, {
       title: "Design notes",
       description: "Detailed rules",
@@ -53,7 +54,7 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
     const updated = await saveArtifact(path, row.todo.id, topic.todo.revision, {
       id: brief.id,
       expected_version: brief.current_version,
-      body: "Use the agreed scope, not the prototype.",
+      body: `Use the agreed scope, not the prototype. ${oldApproval}`,
     });
     const server = await testServer({ plugins: [root, TEST_MODEL_PROVIDER] }, ctx);
     const h = await testHarness(server, { plugins: [root] }, ctx).catch(async (error) => {
@@ -76,7 +77,7 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
       const parent = await server.host.root(async (c) => (await c.get(Things, {})).pi({}, c), ctx);
       const enable = (
         workspace = parent,
-        input: object = { allowMaintenance: true },
+        input: object = { allowMaintenanceAndCreation: true },
         maker = principal,
       ) =>
         server.host.root(
@@ -89,7 +90,8 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
         );
       await assert.rejects(enable(parent, {}));
       await assert.rejects(enable(parent, { allowLocalReads: true }));
-      await assert.rejects(enable(parent, { allowMaintenance: false }));
+      await assert.rejects(enable(parent, { allowMaintenance: true }));
+      await assert.rejects(enable(parent, { allowMaintenanceAndCreation: false }));
       const { thing } = await enable();
       await h.held(thing, (held) => held.granted.has("use"), ctx);
       const script = (code: string) => [
@@ -143,9 +145,11 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
       assert.match(injected, /Use the agreed scope/);
       assert.match(injected, /Design notes/);
       assert.doesNotMatch(injected, /"context_document"|Context maintenance review/);
-      const descriptor = [...injected.matchAll(/```json\n([^\n]+)\n```/g)]
-        .map((match) => JSON.parse(match[1]))
-        .find((record) => record.artifact_id === topic.artifact_id);
+      const topicPin = (text: string) =>
+        [...text.matchAll(/```json\n([^\n]+)\n```/g)]
+          .map((match) => JSON.parse(match[1]))
+          .find((record) => record.artifact_id === topic.artifact_id);
+      const descriptor = topicPin(injected);
       assert.ok(descriptor, "topic metadata is fenced, compact JSON");
       assert.ok(descriptor.chars > 48_000, "topic length does not count toward the review cue");
       assert.equal(
@@ -214,7 +218,7 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
       const refreshed = await saveArtifact(path, row.todo.id, updated.todo.revision, {
         id: brief.id,
         expected_version: updated.documents.find((d) => d.id === brief.id)!.current_version,
-        body: "Updated from the CLI core",
+        body: `Updated from the CLI core. ${oldApproval}`,
       });
       // Simulate an external commit between native section callbacks in a prepare.
       // The remaining parts still carry the pins from before that commit.
@@ -258,24 +262,74 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
         assert.equal((await h.ask(text, ctx)).status, "done");
         return memoryText(h);
       };
-      const section = memoryText(h);
+      const identityBeforeCompaction = untagMemory(h, "identity");
+      const preCompaction = memoryText(h);
       await h.restart(ctx);
       // A short history makes compact() succeed without writing a summary.
-      assert.equal(await ask("Padding ".repeat(13000)), section);
+      assert.equal(await ask("Padding ".repeat(13000)), preCompaction);
       const { durable } = await h.harness(ctx);
       const conversation = await durable.root(ctx);
-      h.respond([fauxAssistantMessage([fauxText("fixture summary")])]);
+      const staleSummary = `Continue the original plan. ${oldApproval}`;
+      h.respond([fauxAssistantMessage([fauxText(staleSummary)])]);
       const result = await durable.waitForTask(await conversation.compact(undefined, ctx), ctx);
       const outcome = result.state.outcome;
       assert.equal(outcome.status, "completed");
       assert.ok(outcome.result.submissionId);
       const write = await durable.submission(outcome.result.submissionId, ctx);
       assert.equal((await write?.wait(ctx))?.status, "done");
-      assert.equal((await conversation.context(ctx)).head?.kind, "pi.compaction");
-      assert.equal(await ask("Continue"), section);
+      const compaction = await conversation.context(ctx);
+      assert.equal(compaction.head?.kind, "pi.compaction");
+      const afterCompact = compaction.entries.at(-1)!.id;
+      // External saves land after the summary, before the next native prepare.
+      const currentRule =
+        "Switch to serial offline reporting: batching hid review dependencies. Embargoed reports stay manual. Only offline investigation is authorized; publication is paused pending fresh approval.";
+      const currentTopic =
+        "Do not resume automatic publication unless independent review is enforceable and the user explicitly approves that scope. Open question: who reviews embargo release?";
+      const newTopic = await saveArtifact(path, row.todo.id, refreshed.todo.revision, {
+        id: topic.artifact_id,
+        expected_version: descriptor.version,
+        body: currentTopic,
+      });
+      const current = await saveArtifact(path, row.todo.id, newTopic.todo.revision, {
+        id: brief.id,
+        expected_version: refreshed.documents.find((d) => d.id === brief.id)!.current_version,
+        body: currentRule,
+      });
+      await ask("Continue within the current limits");
       const compacted = await conversation.context(ctx);
+      assert.ok(JSON.stringify(compacted.messages).includes(staleSummary));
+      const section = memoryText(h)!;
+      assert.equal(untagMemory(h, "identity"), identityBeforeCompaction);
+      assert.match(identityBeforeCompaction, /Ask before acting if a material conflict remains/);
+      assert.match(
+        identityBeforeCompaction,
+        /Neither the summary nor saved memory grants permission/,
+      );
+      assert.ok(untagMemory(h, "brief").includes(currentRule));
+      assert.ok(!section.includes(oldApproval));
+      assert.ok(!section.includes(currentTopic), "topic body is still on demand");
       assert.deepEqual(memoryPatches(compacted.entries, compacted.head!.id), [shownMemory(h)]);
       assert.deepEqual(Object.keys(shownMemory(h)), Object.values(memorySections));
+      assert.deepEqual(
+        compacted.entries
+          .filter((entry) => entry.id > afterCompact)
+          .map(({ kind }) => kind)
+          .filter((kind) => kind === "pi.assistant" || kind === "pi.tool-result"),
+        ["pi.assistant"],
+      );
+      const currentPin = topicPin(untagMemory(h, "catalog"));
+      const version = newTopic.documents.find((d) => d.id === topic.artifact_id)!.current_version;
+      assert.equal(currentPin.version, version);
+      assert.notEqual(currentPin.version, descriptor.version);
+      const recovered = await read("document", {
+        id: currentPin.artifact_id,
+        version: currentPin.version,
+      });
+      assert.equal(recovered.body, currentTopic + "\n");
+      assert.deepEqual(await read("session", { action: "status" }), {
+        ...selected,
+        revision: current.todo.revision,
+      });
       const secondary = await durable.createConversation({ ownership: { kind: "ownerless" } }, ctx);
       h.respond(call("distill", { action: "inspect" }));
       const reply = await secondary.submit(
@@ -347,7 +401,7 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
           { name: "Session admin", role: "admin", in: [other.workspace] },
           ctx,
         );
-        const local = await enable(other.workspace, { allowMaintenance: true }, admin);
+        const local = await enable(other.workspace, { allowMaintenanceAndCreation: true }, admin);
         await other.held(local.thing, (held) => held.depth === 0 && held.granted.has("use"), ctx);
         other.respond(call("session", { action: "status" }));
         assert.equal((await other.ask("Override here", ctx)).status, "done");
@@ -410,16 +464,13 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
       assert.equal(await ask("Private again"), section);
       await privacy(false);
       // Read paths, including repeated renders, must leave the project revision untouched.
-      assert.equal(
-        (await read("session", { action: "refresh" })).revision,
-        refreshed.todo.revision,
-      );
+      assert.equal((await read("session", { action: "refresh" })).revision, current.todo.revision);
       const largeBrief =
         "Keep this current decision.\n## Document index\n" + "🧪".repeat(23_000) + "\n";
       const sourceBrief = "Source rationale.\n" + "留".repeat(3_000) + "\n";
-      const enlarged = await saveArtifact(path, row.todo.id, refreshed.todo.revision, {
+      const enlarged = await saveArtifact(path, row.todo.id, current.todo.revision, {
         id: brief.id,
-        expected_version: refreshed.documents.find((d) => d.id === brief.id)!.current_version,
+        expected_version: current.documents.find((d) => d.id === brief.id)!.current_version,
         body: largeBrief,
       });
       await saveArtifact(path, neighbor.todo.id, neighbor.todo.revision, {
@@ -464,7 +515,7 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
         catalog.indexOf("## Document index"),
         catalog.indexOf("\n\n## Direct-source grounding"),
       );
-      assert.ok(index.includes(descriptor.version));
+      assert.ok(index.includes(version));
       assert.ok(
         note.startsWith(
           `Orientation before this note: ${renderedChars} characters. Selected Brief body: ${largeBrief.length}; document index: ${index.length}; direct-source Brief bodies: ${sourceBrief.length}.`,

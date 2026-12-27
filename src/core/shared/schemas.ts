@@ -1,4 +1,5 @@
 import { statuses } from "../projects/state.ts";
+import { projectTextLimits } from "../projects/limits.ts";
 import { PAGE_CHARS } from "./retrieval.ts";
 
 export type JsonSchema = Record<string, unknown>;
@@ -77,8 +78,8 @@ export const externalLinksSchema = obj({
 });
 
 export const changesSchema = obj({
-  title: str(300),
-  outcome: str(3000),
+  title: str(projectTextLimits.title),
+  outcome: str(projectTextLimits.outcome),
   status: enumOf(statuses),
   evidence: retiredCurrentState,
   current_state: retiredCurrentState,
@@ -245,8 +246,8 @@ export const toolSchemas = {
       selector: str(),
       view: enumOf(["active", "full"]),
       type: enumOf(["project"]),
-      title: str(300),
-      outcome: str(3000),
+      title: str(projectTextLimits.title),
+      outcome: str(projectTextLimits.outcome),
       parent: str(),
       include_done: { type: "boolean" },
       depends_on: { type: "array", items: id, maxItems: 100, uniqueItems: true },

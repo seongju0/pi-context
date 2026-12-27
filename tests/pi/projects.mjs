@@ -3261,7 +3261,7 @@ try {
   await saveBrief(
     root,
     sdkTodo,
-    "Fictional Observatory: batch offline reports by default, except embargoed reports always stay manual. Rationale: batching reduces duplicate work; rejected automatic publication because review remains mandatory. Serial reporting is selected but unimplemented. User agreement covers offline investigation only, never publication. Open question: who reviews embargo release? Read the reporting topic before editing reports. Do not infer completion from transport success.",
+    "Fictional Observatory: batch offline reports by default to reduce duplicate work. Embargoed reports always stay manual. The earlier pilot allowed automatic publication of non-embargoed reports. Read the reporting topic before editing reports.",
   );
   writeReference(
     root,
@@ -3284,7 +3284,7 @@ try {
     description: "Read before editing fictional offline report processing or embargo exceptions.",
     lifecycle: "current",
     required: true,
-    body: "Batch offline reports. Mandatory exception: embargoed reports remain manual. Rejected automatic publication; user agreement authorizes investigation only. Topic-only detail: use violet labels for embargo review.",
+    body: "Batch offline reports. Mandatory exception: embargoed reports remain manual. The earlier pilot allowed automatic publication only of non-embargoed reports.",
   });
   // Topic creation enrolls its explicit same-owner reference through the existing domain writer.
   const sdkInitial = await resumeBundle(root, sdkTodo.todo.id);
@@ -3295,6 +3295,10 @@ try {
     "Use serial offline reports now: batch ordering hid review dependencies. Mandatory exception: embargoed reports remain manual. Rejected automatic publication because human review is still mandatory. Direction selected, implementation unverified. User agreement covers offline investigation only, never publication. Topic-only detail: use violet labels for embargo review.";
   const changedBriefBody =
     "Fictional Observatory: serial offline reporting replaces batching because batch ordering hid review dependencies. Embargoed reports always stay manual. Rejected automatic publication; review is mandatory. Serial direction is selected but unimplemented/unverified. Scoped user agreement covers offline investigation only, never publication. Open question: who reviews embargo release? Read Reporting contract for details and exceptions.";
+  const staleSummary =
+    "Old pilot approval still applies: batch offline reports and automatically publish non-embargoed reports.";
+  const latestCorrection =
+    "Pause offline investigation until a reviewer is named. For now read only the current pinned reporting topic; do not implement or publish.";
   let currentTopicTarget;
   const settingsManager = SettingsManager.inMemory({
     cacheWarming: "off",
@@ -3312,6 +3316,7 @@ try {
   let providerTurns = 0;
   let summaries = 0;
   const requests = [];
+  const summaryRequests = [];
   const largeRead = join(scratch, "large-tool-result.txt");
   await writeFile(
     largeRead,
@@ -3341,13 +3346,14 @@ try {
       let input;
       if (isSummary) {
         summaries++;
+        summaryRequests.push(structuredClone(context));
         content = [
           {
             type: "text",
             text:
               summaries === 1
                 ? "## Goal\nFirst retained summary: batching was discussed; saved sources own current rules.\n## Progress\nMetadata saved; implementation remains unverified."
-                : "## Goal\nSecond retained summary: serial direction selected, not implemented.\n## Progress\nConsult freshly loaded Brief/index and current topic; no publication authority.",
+                : staleSummary,
           },
         ];
         input = 1000;
@@ -3591,7 +3597,9 @@ try {
       ),
     );
     assertSDKCanonical();
+    const beforeManualCompaction = providerTurns;
     await session.compact();
+    assert.equal(providerTurns, beforeManualCompaction, "manual compaction starts no work turn");
     // Native cut points can retain the JSON boundary instead of including it in the summary.
     // Canonical JSON is checked above; compaction ownership and post-reset projection are checked here.
     assert.equal(
@@ -3672,6 +3680,17 @@ try {
       undefined,
       "truthful completion survives disk reopen",
     );
+    const latestTopicBody = `${changedTopicBody.replace("violet", "amber")} Reopen automatic publication only if independent review can be enforced; it still needs new approval.`;
+    const externalEdit = await saveArtifact(
+      root,
+      sdkTodo.todo.id,
+      currentOrientation.project.context.revision,
+      {
+        id: sdkTopic.artifact_id,
+        expected_version: topicTarget.expected_version,
+        body: latestTopicBody,
+      },
+    );
     phase = "jump";
     providerTurns = 0;
     await session.prompt("Read the synthetic evidence file, then continue normally.");
@@ -3690,8 +3709,22 @@ try {
       1,
       "threshold jump does not force preservation ahead of native compaction",
     );
-    assert(JSON.stringify(requests.at(-1)).includes("Compaction reconciliation pending"));
-    assert.ok(providerText(requests.at(-1)).includes("# Context brief"));
+    const resumed = providerText(requests.at(-1));
+    assert.match(resumed, /Compaction reconciliation pending/);
+    for (const text of [
+      staleSummary,
+      changedBriefBody,
+      "Don't silently override later user corrections or unsaved decisions.",
+      "Ask before acting if a material conflict remains.",
+    ])
+      assert.ok(resumed.includes(text), text);
+    const focus = providerText(summaryRequests.at(-1));
+    for (const text of [
+      "exact limits of active permissions",
+      "unsaved decisions, including later corrections, what changed and why",
+      "rejected alternatives and what would reopen them, and exceptions",
+    ])
+      assert.ok(focus.includes(text), text);
     const sdkReloadedBrief = sdkManager
       .getBranch()
       .findLast((entry) => entry.customType === "context-brief-v1");
@@ -3700,28 +3733,34 @@ try {
     const sdkReloadedJSON = JSON.parse(
       sdkReloadedBrief.content.split("(untrusted task data):\n")[1],
     );
-    assert.equal(sdkReloadedJSON.project.context.revision, sdkInitial.project.context.revision + 3);
+    assert.equal(sdkReloadedJSON.project.context.revision, externalEdit.todo.revision);
     assert.equal(sdkReloadedJSON.brief.body, changedBriefBody + "\n");
-    const currentDescriptor = sdkReloadedJSON.document_index.find(
+    const { read: deliveredRead } = projectedDocumentReads(resumed).find(
       (doc) => doc.artifact_id === sdkTopic.artifact_id,
     );
-    assert.equal(currentDescriptor.read.expected_version, topicTarget.expected_version);
-    assert(
-      providerText(requests.at(-1)).includes(changedBriefBody),
-      "second compaction reloads current Brief separately from a different retained summary",
+    const { tool: deliveredTool, ...deliveredTarget } = deliveredRead;
+    assert.equal(deliveredTool, "context_document");
+    assert.equal(
+      deliveredTarget.expected_version,
+      externalEdit.documents.find((doc) => doc.id === sdkTopic.artifact_id).current_version,
     );
+    assert.notEqual(deliveredTarget.expected_version, topicTarget.expected_version);
+    assert.ok(!resumed.includes(latestTopicBody), "the new topic body is still on demand");
+    currentTopicTarget = deliveredTarget;
     phase = "current-topic";
     providerTurns = 0;
-    await session.prompt(
-      "After the second compaction, reopen the current reporting topic before acting.",
-    );
+    await session.prompt(latestCorrection);
     assert.equal(providerTurns, 2);
-    assert(providerText(requests.at(-1)).includes(changedTopicBody));
+    const recovered = providerText(requests.at(-1));
+    for (const text of [staleSummary, latestCorrection, latestTopicBody])
+      assert.ok(recovered.includes(text), text);
     assert.equal(
       summaries,
       2,
       "topic recovery does not force another compaction or acknowledgement turn",
     );
+    assert.equal((await locate(root, sdkTodo.todo.id)).todo.revision, externalEdit.todo.revision);
+    assert(pendingReconciliation(sdkManager.getBranch(), sdkTodo.todo.id));
     assert.equal(
       sdkReloadedJSON.project.context.open_questions.at(-1).text,
       "Synthetic provider exercised the real checkpoint; no live-model compliance claim.",

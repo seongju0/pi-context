@@ -102,30 +102,55 @@ export async function create(
 ) {
   return withWrite(
     root,
-    (db, root) => {
-      if (parent)
-        throw new Error(
-          "Parent placement is retired; use context_link contributes-to or related associations",
-        );
-      const project = createTodo(type, title, outcome);
-      const rows = readRows(db, root);
-      const parent_id = undefined;
-      project.depends_on = depends_on;
-      validate(project);
-      insertOwner(db, project, parent_id);
-      const item = {
-        todo: project,
-        documents: readDocuments(db, project.id),
-        parent_id,
-        directory: locator(root, project.id, parent_id),
-      };
-      rows.push(item);
-      validateGraph(rows);
-      return effects(rows, item);
-    },
+    (db, root) => createInTransaction(db, root, type, title, outcome, parent, depends_on),
     signal,
   );
 }
+
+/** Create only in a supported store that already exists. */
+export function createInExistingStore(
+  root: string,
+  title: string,
+  outcome: string,
+  signal?: AbortSignal,
+) {
+  return withExistingWrite(
+    root,
+    (db, root) => createInTransaction(db, root, "project", title, outcome, undefined, []),
+    signal,
+  );
+}
+
+function createInTransaction(
+  db: DatabaseSync,
+  root: string,
+  type: Todo["type"],
+  title: string,
+  outcome: string,
+  parent: string | undefined,
+  depends_on: string[],
+) {
+  if (parent)
+    throw new Error(
+      "Parent placement is retired; use context_link contributes-to or related associations",
+    );
+  const project = createTodo(type, title, outcome);
+  const rows = readRows(db, root);
+  const parent_id = undefined;
+  project.depends_on = depends_on;
+  validate(project);
+  insertOwner(db, project, parent_id);
+  const item = {
+    todo: project,
+    documents: readDocuments(db, project.id),
+    parent_id,
+    directory: locator(root, project.id, parent_id),
+  };
+  rows.push(item);
+  validateGraph(rows);
+  return effects(rows, item);
+}
+
 function saveUpdate(db: DatabaseSync, rows: Located[], item: Located) {
   updateOwner(db, item);
   return effects(rows, item);

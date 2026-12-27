@@ -23,9 +23,35 @@ export const onDemandRecoveryGuidance =
   "Before hiding, keep its full artifact ID in the discoverable Brief. A recorded version is provenance and can go stale.";
 
 const ORIENTATION_REVIEW_CHARS = 48_000;
+const TOPIC_NEAR_LIMIT_CHARS = 95_000;
+
+function topicCapacityNote({ selected, document_index }: OrientationBundle) {
+  const labels: string[] = [];
+  let additional = 0;
+  // The index already excludes hidden topics but can include foreign and historical sources.
+  for (const [index, entry] of document_index.entries()) {
+    if (
+      entry.chars >= TOPIC_NEAR_LIMIT_CHARS &&
+      entry.source_owner_id === selected &&
+      entry.role === "topic" &&
+      entry.lifecycle === "current" &&
+      !entry.read_only
+    ) {
+      if (labels.length < 3) labels.push(`Document ${index + 1}`);
+      else additional++;
+    }
+  }
+  if (!labels.length) return "";
+  const more = additional ? ` (+${additional} more)` : "";
+  return `Topic capacity: ${labels.join(", ")}${more}. Near the 100,000-character authoring limit (95,000+ stored characters, including final newline; not an exact edit budget). If extending one, prefer revising in place; propose distilling or splitting only for a clear reason.`;
+}
 
 function compactMarkdown(bundle: OrientationBundle, presentation: OrientationPresentation) {
-  const options = { omitDirectory: presentation.omitDirectory, compactMetadata: true };
+  const options = {
+    omitDirectory: presentation.omitDirectory,
+    compactMetadata: true,
+    documentIndexNote: topicCapacityNote(bundle),
+  };
   const inlineMetadata = ({ read, ...record }: DocumentFields) => ({
     ...record,
     ...presentation.inlineDocumentRead(read, bundle.selected),

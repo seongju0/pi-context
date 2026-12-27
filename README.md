@@ -6,9 +6,9 @@
 
 A new agent can see where the work stands, what you’ve tried and why you chose this approach. That understanding stays available even after repeated conversation compactions.
 
-[Pi CLI](src/pi/README.md) and [Pi Roam](src/roam/README.md) share one local SQLite database. Both can read and maintain Briefs and topics. Use the CLI to create projects, change outcomes or relationships, and manage reusable knowledge.
+[Pi CLI](src/pi/README.md) and [Pi Roam](src/roam/README.md) share one local SQLite database. Both can create projects and read and maintain Briefs and topics. Use the CLI to initialize the store, change outcomes or relationships, and manage reusable knowledge.
 
-The Roam plugin is on by default after installation. To grant access, add **Project memory** to a workspace or session. Sessions that inherit the setting can read and maintain **all local projects**, not just the one matching the current folder. Existing read-only settings keep their access and attachments but require one-time admin confirmation at their original workspace before edits.
+The Roam plugin is on by default after installation. To grant access, add **Project memory** to a workspace or session. The setting applies to **all local projects**, not just the current folder. Existing settings keep their grants and attachments. Creation requires a human admin to confirm combined access where the setting was added.
 
 ## How it works
 
@@ -24,7 +24,7 @@ Each CLI or Roam session chooses its own project. Sessions using the same databa
 
 ```mermaid
 flowchart LR
-    Roam["Pi Roam plugin"] -->|Reads and document edits| Core
+    Roam["Pi Roam plugin"] -->|Search, reads, edits and creation| Core
     Pi["Pi CLI extension"] -->|Tool calls| Core["TypeScript core"]
     Core -->|Validated changes| DB[("Local SQLite")]
     DB -->|Brief and topic index| Core

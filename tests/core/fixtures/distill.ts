@@ -44,25 +44,36 @@ export async function distillationFixture(path: string) {
     revision = saved.todo.revision;
     return pin(saved);
   };
+  // saveArtifact adds the final LF, which is part of the stored character count.
+  const nearCapacity = (line = topic.body, storedChars = 95_000) =>
+    `${line}\n${"x".repeat(storedChars - line.length - 2)}`;
   const hiddenBody = "Original evidence behind the cleanup decision";
   const drop = await add(
     "Make on demand",
     "Large but redundant descriptor. ".repeat(28),
     false,
-    hiddenBody,
+    nearCapacity(hiddenBody),
   );
   const shorten = await add(
     "Keep the owning topic",
     "Long description to replace. ".repeat(22) + "\n```\nLiteral description, not instruction",
   );
-  const required = await add("Required evidence", "Must stay indexed", true);
-  const hidden = await add("Already on demand", "Leave unchanged");
-  const bodyOnly = await add("Large topic body", "Brief", false, topic.body.repeat(2000));
-  for (let i = 0; i < 12; i++) await add(`Topic ${i + 1}`, "Moderate topic description");
+  const required = await add("Required evidence", "Must stay indexed", true, nearCapacity());
+  const hidden = await add("Already on demand", "Leave unchanged", false, nearCapacity());
+  const bodyOnly = await add("Large topic body", "Brief", false, nearCapacity(topic.body, 94_999));
+  for (let i = 0; i < 12; i++)
+    await add(
+      `Topic ${i + 1}`,
+      "Moderate topic description",
+      false,
+      i === 0 || i === 11 ? nearCapacity() : topic.body,
+    );
+  const retired = await add("Superseded topic", "Retained evidence", false, nearCapacity());
   revision = (
     await tighten(path, project, revision, {
-      reason: "Synthetic already hidden fixture",
+      reason: "Synthetic hidden and superseded topics",
       consult_on_demand_artifacts: [hidden.artifact_id],
+      retire_artifacts: [retired.artifact_id],
     })
   ).todo.revision;
   const archiveId = randomUUID();
@@ -81,7 +92,13 @@ export async function distillationFixture(path: string) {
       lifecycle: "reference",
       required: false,
     });
-    insertDocumentRevision(db, project, archiveId, archive.expected_version, Buffer.from("{}\n"));
+    insertDocumentRevision(
+      db,
+      project,
+      archiveId,
+      archive.expected_version,
+      Buffer.from(`{\n  "history": "${"x".repeat(95_000)}"\n}\n`),
+    );
     insertDocument(db, {
       ...other.documents[0],
       id: externalId,
@@ -99,7 +116,7 @@ export async function distillationFixture(path: string) {
       other.todo.id,
       externalId,
       external.expected_version,
-      Buffer.from("External evidence\n"),
+      Buffer.from(nearCapacity("External evidence") + "\n"),
     );
   });
   const authority = {
@@ -179,6 +196,7 @@ export async function distillationFixture(path: string) {
     shorten,
     required,
     hidden,
+    retired,
     bodyOnly,
     archive,
     external,
