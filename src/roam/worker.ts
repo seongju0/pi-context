@@ -26,7 +26,11 @@ import {
   defineTool,
   thingHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
-import { decisionRecoveryGuidance, memoryGuidance } from "../core/shared/guidance.ts";
+import {
+  decisionRecoveryGuidance,
+  focusedRetrievalGuidance,
+  memoryGuidance,
+} from "../core/shared/guidance.ts";
 import { memory } from "../../plugin.ts";
 import {
   CreateProject,
@@ -368,7 +372,7 @@ export default defineFacet((host, self) => {
           name: agentTool(Memory.name, "document"),
           scope: "main",
           description:
-            "Read a document owned by the attached project by artifact ID. Character limit: 12000 per page. Positive offset requires the returned version; continue with next_offset as offset. For anchored lines pass version, start_line and end_line instead of offset/limit. Use total_lines to bound the range and next_line to continue a truncated range; don't request parallel ranges before knowing the document length.",
+            "Read a document owned by the attached project by artifact ID. Character limit: 12000 per page. Positive offset requires the returned version; continue with next_offset as offset. If the pin changed, locate the passage again using the current version. For anchored lines pass version, start_line and end_line instead of offset/limit. Use total_lines to bound the range and next_line to continue a truncated range; don't request parallel ranges before knowing the document length.",
           parameters: Document,
           structuredOutputSchema: DocumentResult,
           replay: "safe",
@@ -397,8 +401,8 @@ export default defineFacet((host, self) => {
         defineTool({
           name: agentTool(Memory.name, "search"),
           scope: "main",
-          description:
-            "Start here for focused questions: search for targeted passages in the attached project and direct sources. Only selected-owner hits offer document reads. Continue with next_cursor.",
+          description: `Find literal passages in the attached project and direct sources. For selected-owner hits with artifact_id, version and offset, use document({ id: artifact_id, version, offset, limit }). Foreign hits cannot be read with document; offset 0 may be a metadata match, not a body location. Pass next_cursor as cursor for more.
+${focusedRetrievalGuidance}`,
           parameters: Search,
           structuredOutputSchema: Matches,
           replay: "safe",

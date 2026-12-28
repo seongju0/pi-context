@@ -24,6 +24,7 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 import { Memory, Panel } from "../../src/roam/contract.ts";
 import { memorySections } from "../../src/roam/prompt-format.ts";
 import { memoryPatches, memoryText, shownMemory, untagMemory } from "./prompt-fixture.ts";
+import { latePublication } from "../core/fixtures/late-publication.ts";
 import { writeReference } from "../../src/core/links/links.ts";
 import { saveArtifact } from "../../src/core/projects/artifacts.ts";
 import { orientationBundle } from "../../src/core/projects/session.ts";
@@ -31,7 +32,7 @@ import { create } from "../../src/core/projects/storage.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
-test("Roam reads a core fixture through Code Mode and restores the prompt after restart and compaction", async () => {
+test("Roam reads a core fixture through Code Mode and restores the prompt after restart and compaction", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pi-context-roam-"));
 
   try {
@@ -283,12 +284,10 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
       // External saves land after the summary, before the next native prepare.
       const currentRule =
         "Switch to serial offline reporting: batching hid review dependencies. Embargoed reports stay manual. Only offline investigation is authorized; publication is paused pending fresh approval.";
-      const currentTopic =
-        "Do not resume automatic publication unless independent review is enforceable and the user explicitly approves that scope. Open question: who reviews embargo release?";
       const newTopic = await saveArtifact(path, row.todo.id, refreshed.todo.revision, {
         id: topic.artifact_id,
         expected_version: descriptor.version,
-        body: currentTopic,
+        body: latePublication.body,
       });
       const current = await saveArtifact(path, row.todo.id, newTopic.todo.revision, {
         id: brief.id,
@@ -307,7 +306,7 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
       );
       assert.ok(untagMemory(h, "brief").includes(currentRule));
       assert.ok(!section.includes(oldApproval));
-      assert.ok(!section.includes(currentTopic), "topic body is still on demand");
+      assert.ok(!section.includes(latePublication.locator), "topic body is still on demand");
       assert.deepEqual(memoryPatches(compacted.entries, compacted.head!.id), [shownMemory(h)]);
       assert.deepEqual(Object.keys(shownMemory(h)), Object.values(memorySections));
       assert.deepEqual(
@@ -321,11 +320,28 @@ test("Roam reads a core fixture through Code Mode and restores the prompt after 
       const version = newTopic.documents.find((d) => d.id === topic.artifact_id)!.current_version;
       assert.equal(currentPin.version, version);
       assert.notEqual(currentPin.version, descriptor.version);
-      const recovered = await read("document", {
-        id: currentPin.artifact_id,
-        version: currentPin.version,
-      });
-      assert.equal(recovered.body, currentTopic + "\n");
+      const { results } = await read("search", { query: latePublication.locator });
+      assert.equal(results.length, 1);
+      const { artifact_id: id, offset, version: hitVersion, excerpt } = results[0];
+      assert.equal(id, topic.artifact_id);
+      assert.equal(hitVersion, currentPin.version);
+      assert.ok(offset > 12_000, "the decision is beyond the first page");
+      assert.ok(excerpt.includes(latePublication.locator));
+      assert.ok(!excerpt.includes(latePublication.exception), "the hit is not the whole rule");
+      const target = { id, version: hitVersion, offset, limit: latePublication.limit };
+      assert.match(
+        await run("document", { ...target, version: descriptor.version }),
+        /page\/version changed/,
+      );
+      const recovered = await read("document", target);
+      assert.equal(recovered.total_chars, latePublication.body.length);
+      assert.ok(recovered.body.length <= latePublication.limit);
+      assert.ok(recovered.body.includes(latePublication.decision));
+      assert.ok(!recovered.body.includes(latePublication.historical));
+      assert.doesNotMatch(recovered.body, /Offline trial 1:/);
+      t.diagnostic(
+        `Synthetic focused read: ${recovered.body.length} of ${recovered.total_chars} topic characters.`,
+      );
       assert.deepEqual(await read("session", { action: "status" }), {
         ...selected,
         revision: current.todo.revision,

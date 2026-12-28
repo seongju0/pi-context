@@ -101,6 +101,8 @@ Use `context_project search` to find projects by title or outcome. Use `context_
 
 `results: "entities"` alone searches both; add `scope: "project"` for projects only. Passages require project scope and don't enumerate every occurrence in a document. Omit `selector` for store-wide search, even while attached. A selector limits search to a project, its direct sources and linked knowledge as applicable. No recursive traversal. Archive text is historical and searchable only in full view.
 
+For a focused question, search distinctive literal wording if the passage location is unknown. Follow `results[].read`; for a document body hit, keep its pin and offset and add a small explicit `limit`. Widen if the excerpt omits a relevant reason, exception or verification limit. A snippet or an empty search does not establish the current rule.
+
 Browse projects with `context_project list` (`include_done`) and knowledge with `context_knowledge list` (`include_closed`). Each list has its own cursor.
 
 Use `context_document set_context_state` to hide, restore or retire topics. Restoring visibility does not change a topic’s lifecycle. Manage references with `context_link`.

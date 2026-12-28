@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { assertWriteReceipt } from "../core/fixtures/receipts.mjs";
 import { distillationFixture } from "../core/fixtures/distill.ts";
+import { latePublication } from "../core/fixtures/late-publication.ts";
 import { checkDistillation, projectedDocumentReads } from "./distill.mjs";
 import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
@@ -3416,6 +3417,30 @@ try {
             },
           ];
           input = 1000;
+        } else if (phase === "recover-topic" && providerTurns === 1) {
+          content = [
+            {
+              type: "toolCall",
+              id: "sdk-late-publication",
+              name: "codemode",
+              arguments: {
+                code: `
+const query = ${JSON.stringify({ query: latePublication.locator, selector: sdkTodo.todo.id })};
+const { results } = await tools.context_search(query);
+const { read, excerpt } = results[0];
+const target = { ...read, limit: ${latePublication.limit} };
+let stale;
+try {
+  await tools.context_document({ ...target, expected_version: ${JSON.stringify(currentTopicTarget.expected_version)} });
+} catch (error) {
+  stale = String(error);
+}
+const page = await tools.context_document(target);
+text({ read, excerpt, page, stale });`,
+              },
+            },
+          ];
+          input = 1000;
         } else if (phase === "distill" && providerTurns === 1) {
           content = [{ type: "toolCall", ...distillCall }];
           input = 1000;
@@ -3667,6 +3692,7 @@ try {
       ...session.getActiveToolNames(),
       "codemode",
       "context_document",
+      "context_search",
       "context_session",
     ]);
     await session.bindExtensions({
@@ -3680,7 +3706,6 @@ try {
       undefined,
       "truthful completion survives disk reopen",
     );
-    const latestTopicBody = `${changedTopicBody.replace("violet", "amber")} Reopen automatic publication only if independent review can be enforced; it still needs new approval.`;
     const externalEdit = await saveArtifact(
       root,
       sdkTodo.todo.id,
@@ -3688,7 +3713,7 @@ try {
       {
         id: sdkTopic.artifact_id,
         expected_version: topicTarget.expected_version,
-        body: latestTopicBody,
+        body: latePublication.body,
       },
     );
     phase = "jump";
@@ -3745,15 +3770,35 @@ try {
       externalEdit.documents.find((doc) => doc.id === sdkTopic.artifact_id).current_version,
     );
     assert.notEqual(deliveredTarget.expected_version, topicTarget.expected_version);
-    assert.ok(!resumed.includes(latestTopicBody), "the new topic body is still on demand");
-    currentTopicTarget = deliveredTarget;
-    phase = "current-topic";
+    assert.ok(!resumed.includes(latePublication.locator), "the new topic body is still on demand");
+    phase = "recover-topic";
     providerTurns = 0;
     await session.prompt(latestCorrection);
     assert.equal(providerTurns, 2);
     const recovered = providerText(requests.at(-1));
-    for (const text of [staleSummary, latestCorrection, latestTopicBody])
+    for (const text of [staleSummary, latestCorrection, latePublication.decision])
       assert.ok(recovered.includes(text), text);
+    const result = requests
+      .at(-1)
+      .messages.findLast(
+        (message) => message.role === "toolResult" && message.toolCallId === "sdk-late-publication",
+      );
+    const output = result.content.map(({ text }) => text).join("\n");
+    const { read, excerpt, page, stale } = JSON.parse(output.slice(output.indexOf("{")));
+    assert.equal(read.artifact_id, sdkTopic.artifact_id);
+    assert.equal(read.expected_version, deliveredTarget.expected_version);
+    assert.ok(read.offset > 12_000, "the decision is beyond the first page");
+    assert.ok(excerpt.includes(latePublication.locator));
+    assert.ok(!excerpt.includes(latePublication.exception), "the hit is not the whole rule");
+    assert.match(stale, /Artifact changed/);
+    assert.equal(page.total_chars, latePublication.body.length);
+    assert.ok(page.body.length <= latePublication.limit);
+    assert.ok(page.body.includes(latePublication.decision));
+    assert.ok(!page.body.includes(latePublication.historical));
+    assert.doesNotMatch(page.body, /Offline trial 1:/);
+    console.log(
+      `Synthetic focused read: ${page.body.length} of ${page.total_chars} topic characters.`,
+    );
     assert.equal(
       summaries,
       2,
